@@ -113,7 +113,7 @@ function mudaFrame(now) {
           S.mudaRecolorTheme = S.isLightTheme;
         }
 
-        const r = Math.min(S.devicePixelRatio || 1, 2);
+        const r = Math.min(window.devicePixelRatio || 1, 2);
         S.ctx.setTransform(r, 0, 0, r, 0, 0);
         S.ctx.clearRect(0, 0, S.mudaW, S.mudaH);
 
@@ -216,7 +216,7 @@ function mudaFrame(now) {
               const d = Math.sqrt(distSq);
               const ratio = 1 - d / maxDist;
               const hue = (1 - ratio) * 240;
-              S.ctx.strokeStyle = `hsla(${hue}, 90%, 62%, ${ratio * (isLightTheme ? 0.6 : 0.95)})`;
+              S.ctx.strokeStyle = `hsla(${hue}, 90%, 62%, ${ratio * (S.isLightTheme ? 0.6 : 0.95)})`;
               S.ctx.shadowColor = `hsl(${hue}, 80%, 60%)`;
               S.ctx.shadowBlur = S.MUDA.glow;
               S.ctx.lineWidth = minW + ratio * widthRange;
