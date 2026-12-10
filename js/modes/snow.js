@@ -137,7 +137,7 @@ function spawnSnowfall() {
         if (add <= 0) return;
         S.ensureCapacity(S.activeGrainCount + add);
         const pal = S.MATERIALS.snow.palette;
-        const bias = S.snowCornerBias();
+        const bias = snowCornerBias();
         const bx = S.PG_HALF_W - S.grainRadius * 4;
         for (let k = 0; k < add; k++) {
           const idx = S.activeGrainCount++;
@@ -179,7 +179,7 @@ function stepSnowPhysics() {
         const halfH = S.SIM_H * 0.5;
         const bx = S.PG_HALF_W - S.grainRadius;
         const floorY = S.PG_HALF_H - S.grainRadius;
-        const bias = S.snowCornerBias();
+        const bias = snowCornerBias();
         S.snowTime += 0.04;
         S.snowFrame++;
         const r = Math.max(0.7, S.grainRadius);

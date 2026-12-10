@@ -95,7 +95,7 @@ function stepPracticalHourglass(dSec) {
           S.vy[i] = 0;
         }
         S.settledCount = transferredCount;
-        syncHourglassDurationUI();
+        S.syncHourglassDurationUI();
       
       }
 

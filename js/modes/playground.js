@@ -13,15 +13,15 @@ function applyPlaygroundTool() {
 
         if (!S.isPgPointerDown || S.simMode === 'hourglass' || S.simMode === 'muda') return;
         if (S.pgTool === 'pour') {
-          spawnSandAt(S.pgPointerX, S.pgPointerY, S.pgBrushRadius);
+          S.spawnSandAt(S.pgPointerX, S.pgPointerY, S.pgBrushRadius);
           S.playModeInteractionSound(S.simMode === 'snow' ? 760 : 580, 0.05);
         } else if (S.pgTool === 'wall') {
           S.drawPgBrush(S.pgWallGrid, S.pgPointerX, S.pgPointerY, S.pgBrushRadius * 0.6, 1);
-          wakeInRadius(S.pgPointerX, S.pgPointerY, S.pgBrushRadius * 0.8);
+          S.wakeInRadius(S.pgPointerX, S.pgPointerY, S.pgBrushRadius * 0.8);
           S.playModeInteractionSound(320, 0.06);
         } else if (S.pgTool === 'erase') {
           S.drawPgBrush(S.pgWallGrid, S.pgPointerX, S.pgPointerY, S.pgBrushRadius, 0);
-          wakeInRadius(S.pgPointerX, S.pgPointerY, S.pgBrushRadius + 8);
+          S.wakeInRadius(S.pgPointerX, S.pgPointerY, S.pgBrushRadius + 8);
           S.playModeInteractionSound(440, 0.05);
         } else if (S.pgTool === 'hand') {
           const r = S.pgBrushRadius + 4;
@@ -29,7 +29,7 @@ function applyPlaygroundTool() {
           const moveX = S.pgPointerX - S.pgPrevX;
           const moveY = S.pgPointerY - S.pgPrevY;
           const moveLen = Math.hypot(moveX, moveY);
-          wakeInRadius(S.pgPointerX, S.pgPointerY, r);
+          S.wakeInRadius(S.pgPointerX, S.pgPointerY, r);
           for (let i = 0; i < S.activeGrainCount; i++) {
             const dx = S.px[i] - S.pgPointerX;
             const dy = S.py[i] - S.pgPointerY;
@@ -47,7 +47,7 @@ function applyPlaygroundTool() {
           S.pgPrevX = S.pgPointerX;
           S.pgPrevY = S.pgPointerY;
         } else if (S.pgTool === 'stir') {
-          wakeInRadius(S.pgPointerX, S.pgPointerY, S.pgBrushRadius + 16);
+          S.wakeInRadius(S.pgPointerX, S.pgPointerY, S.pgBrushRadius + 16);
           const rSq = (S.pgBrushRadius + 14) * (S.pgBrushRadius + 14);
           for (let i = 0; i < S.activeGrainCount; i++) {
             const dx = S.px[i] - S.pgPointerX;

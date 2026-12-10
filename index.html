@@ -1,6 +1,40 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
+  <script>
+    /* GitHub Pages のプロジェクトページ (/user.github.io/repo/) でも相対パスが壊えないようにする */
+    (function () {
+      try {
+        var host = location.hostname;
+        var path = location.pathname;
+        var basePath = './';
+        if (host.endsWith('github.io')) {
+          var parts = path.split('/').filter(function (p) { return p && p !== 'index.html'; });
+          // ユーザサイト: username.github.io/ → /
+          // プロジェクトサイト: username.github.io/repo/ → /repo/
+          if (parts.length === 0) {
+            basePath = '/';
+          } else {
+            basePath = '/' + parts[0] + '/';
+          }
+        } else {
+          // ローカル (npx serve 等): ディレクトリを基準に
+          if (path.endsWith('.html')) {
+            basePath = path.replace(/[^/]+$/, '');
+          } else if (path.endsWith('/')) {
+            basePath = path;
+          } else {
+            basePath = path + '/';
+          }
+          if (!basePath) basePath = './';
+        }
+        var el = document.createElement('base');
+        el.href = basePath;
+        var head = document.head || document.getElementsByTagName('head')[0];
+        head.insertBefore(el, head.firstChild);
+      } catch (e) { /* ignore */ }
+    })();
+  </script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>無駄すぎるやつ</title>

@@ -1744,6 +1744,12 @@ let SIM_W = 500;
         S.rebuildSpatialGrid = rebuildSpatialGrid;
         S.getWallProfile = getWallProfile;
         S.gpuIntegrateParticles = gpuIntegrateParticles;
+        S.spawnSandAt = spawnSandAt;
+        S.wakeInRadius = wakeInRadius;
+        S.syncHourglassDurationUI = syncHourglassDurationUI;
+        S.updateGyroAndPlanarUI = updateGyroAndPlanarUI;
+        S.rebuildSimBuffers = rebuildSimBuffers;
+        S.initParticles = initParticles;
         S.mudaPlayBounce = function() {
           const h = window.ModeHandlers && window.ModeHandlers.muda;
           if (h && h.mudaPlayBounce) return h.mudaPlayBounce.apply(null, arguments);
@@ -1767,6 +1773,10 @@ let SIM_W = 500;
         S.snowMeshTopY = function() {
           const h = window.ModeHandlers && window.ModeHandlers.snow;
           if (h && h.snowMeshTopY) return h.snowMeshTopY.apply(null, arguments);
+        };
+        S.snowCornerBias = function() {
+          const h = window.ModeHandlers && window.ModeHandlers.snow;
+          if (h && h.snowCornerBias) return h.snowCornerBias.apply(null, arguments);
         };
       }
 
