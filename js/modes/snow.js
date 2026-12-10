@@ -171,7 +171,7 @@ function stepSnowPhysics() {
         }
 
         const baseG = 0.19 * S.gravityG;
-        const useMotion = S.gyroEnabled && (S.gyroSensorMode === 'motion' || S.gyroSensorMode === 'both');
+        const useMotion = S.gyroEnabled && (S.gyroSensorMode === 'motion' || S.gyroSensorMode === 'both' || S.gyroSensorMode === 'orientation');
         const gx = baseG * Math.sin(S.theta) * 0.18 + (useMotion ? S.gyroAccelX * 0.1 : 0) + S.snowWind * 0.02;
         const gy = baseG * Math.max(0.78, Math.cos(S.theta)) + (useMotion ? S.gyroAccelY * 0.1 : 0);
 

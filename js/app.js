@@ -983,7 +983,7 @@ let SIM_W = 500;
         }
 
         const baseG = 0.24 * gravityG / substeps;
-        const useMotion = gyroEnabled && (gyroSensorMode === 'motion' || gyroSensorMode === 'both');
+        const useMotion = gyroEnabled && (gyroSensorMode === 'motion' || gyroSensorMode === 'both' || gyroSensorMode === 'orientation');
         const extraAx = useMotion ? (gyroAccelX * 0.14) / substeps : 0;
         const extraAy = useMotion ? (gyroAccelY * 0.14) / substeps : 0;
         const gx = planarMode ? extraAx : (baseG * Math.sin(theta) + extraAx);
@@ -2267,59 +2267,165 @@ let SIM_W = 500;
         }
       }
 
+      let gyroListenersAttached = false;
+      let lastOrientEventAt = 0;
+      let lastMotionEventAt = 0;
+
+      function screenAngleDeg() {
+        try {
+          if (screen.orientation && typeof screen.orientation.angle === 'number') {
+            return screen.orientation.angle;
+          }
+        } catch (_) {}
+        return typeof window.orientation === 'number' ? window.orientation : 0;
+      }
+
+      /** 端末の傾きをシミュレーション座標の重力方向へ変換 */
+      function applyOrientationToSim(beta, gamma) {
+        // beta: 前後 (-180..180), gamma: 左右 (-90..90)
+        // 画面の向きに合わせて左右・前後を入れ替え
+        const ang = screenAngleDeg();
+        let lr = gamma; // 左右傾き deg
+        let fb = beta;  // 前後傾き deg
+        if (ang === 90) { lr = beta; fb = -gamma; }
+        else if (ang === -90 || ang === 270) { lr = -beta; fb = gamma; }
+        else if (ang === 180) { lr = -gamma; fb = -beta; }
+
+        // 角度モード: 砂時計・ワールド回転
+        if (!isDragging && !planarMode) {
+          const clamped = Math.max(-55, Math.min(55, lr));
+          targetTheta = (clamped * Math.PI) / 180;
+        }
+
+        // 平面モードや motion 併用時の重力ベクトル用にも使えるよう accel を補完
+        // orientation だけでは motion が来ない端末向けフォールバック
+        if (gyroSensorMode === 'orientation' || gyroSensorMode === 'both') {
+          const g = 9.8;
+          const b = (fb * Math.PI) / 180;
+          const g2 = (lr * Math.PI) / 180;
+          // 簡易: 画面平面上の重力成分
+          const ax = Math.sin(g2) * g;
+          const ay = Math.sin(b) * g;
+          gyroAccelX = gyroAccelX * 0.75 + (ax / 9.8) * 0.25;
+          gyroAccelY = gyroAccelY * 0.75 + (ay / 9.8) * 0.25;
+        }
+      }
+
       function handleDeviceOrientation(e) {
-        if (!gyroEnabled || isDragging || planarMode) return;
+        if (!gyroEnabled) return;
         if (gyroSensorMode !== 'orientation' && gyroSensorMode !== 'both') return;
-        if (typeof e.gamma === 'number') targetTheta = (e.gamma * Math.PI) / 180;
+        lastOrientEventAt = performance.now();
+        const beta = typeof e.beta === 'number' ? e.beta : 0;
+        const gamma = typeof e.gamma === 'number' ? e.gamma : 0;
+        applyOrientationToSim(beta, gamma);
       }
 
       function handleDeviceMotion(e) {
         if (!gyroEnabled) return;
         if (gyroSensorMode !== 'motion' && gyroSensorMode !== 'both') return;
+        lastMotionEventAt = performance.now();
         const acc = e.accelerationIncludingGravity || e.acceleration;
         if (!acc) return;
-        const ax = typeof acc.x === 'number' ? acc.x : 0;
-        const ay = typeof acc.y === 'number' ? acc.y : 0;
-        gyroAccelX = gyroAccelX * 0.7 + (ax / 9.8) * 0.3;
-        gyroAccelY = gyroAccelY * 0.7 + (-ay / 9.8) * 0.3;
+        let ax = typeof acc.x === 'number' ? acc.x : 0;
+        let ay = typeof acc.y === 'number' ? acc.y : 0;
+        // 画面向き補正
+        const ang = screenAngleDeg();
+        if (ang === 90) { const t = ax; ax = ay; ay = -t; }
+        else if (ang === -90 || ang === 270) { const t = ax; ax = -ay; ay = t; }
+        else if (ang === 180) { ax = -ax; ay = -ay; }
+        // ブラウザ差: 多くのモバイルで y 上向き正 → シミュは y 下向き正
+        gyroAccelX = gyroAccelX * 0.65 + (ax / 9.8) * 0.35;
+        gyroAccelY = gyroAccelY * 0.65 + (-ay / 9.8) * 0.35;
       }
 
       function attachGyroListeners() {
-        window.addEventListener('deviceorientation', handleDeviceOrientation);
-        window.addEventListener('devicemotion', handleDeviceMotion);
+        if (gyroListenersAttached) return;
+        window.addEventListener('deviceorientation', handleDeviceOrientation, true);
+        window.addEventListener('devicemotion', handleDeviceMotion, true);
+        gyroListenersAttached = true;
       }
 
       function detachGyroListeners() {
-        window.removeEventListener('deviceorientation', handleDeviceOrientation);
-        window.removeEventListener('devicemotion', handleDeviceMotion);
+        if (!gyroListenersAttached) return;
+        window.removeEventListener('deviceorientation', handleDeviceOrientation, true);
+        window.removeEventListener('devicemotion', handleDeviceMotion, true);
+        gyroListenersAttached = false;
         gyroAccelX = 0; gyroAccelY = 0;
+      }
+
+      async function requestGyroPermissions() {
+        // iOS 13+ はユーザージェスチャ内で permission が必要
+        let ok = true;
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+          try {
+            const r = await DeviceOrientationEvent.requestPermission();
+            if (r !== 'granted') ok = false;
+          } catch (_) { ok = false; }
+        }
+        if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+          try {
+            const r = await DeviceMotionEvent.requestPermission();
+            if (r !== 'granted') ok = false;
+          } catch (_) { /* orientation だけでも可 */ }
+        }
+        return ok;
       }
 
       async function setGyroEnabled(nextState) {
         if (nextState) {
-          if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-            try { if (await DeviceOrientationEvent.requestPermission() !== 'granted') return; } catch (_) { return; }
+          if (!window.isSecureContext && location.hostname !== 'localhost') {
+            alert('ジャイロは HTTPS でのみ使えます。');
+            return;
+          }
+          const ok = await requestGyroPermissions();
+          if (!ok) {
+            alert('センサーの使用が許可されませんでした。\n設定 → Safari → モーションと方向へのアクセス を確認してください。');
+            return;
           }
           gyroEnabled = true;
-          if (gyroSensorMode === 'none') gyroSensorMode = 'orientation';
+          if (gyroSensorMode === 'none') gyroSensorMode = 'both';
           attachGyroListeners();
-          btnGyro.textContent = 'ON';
-          btnGyro.className = 'px-2.5 py-1 rounded-full border border-sky-400/60 bg-sky-500/20 text-[11px] font-semibold text-sky-200 cursor-pointer';
+          if (btnGyro) {
+            btnGyro.textContent = 'ON';
+            btnGyro.className = 'px-2.5 py-1 rounded-full border border-sky-400/60 bg-sky-500/20 text-[11px] font-semibold text-sky-200 cursor-pointer';
+          }
         } else {
           gyroEnabled = false;
           gyroSensorMode = 'none';
           detachGyroListeners();
-          btnGyro.textContent = 'OFF';
-          btnGyro.className = 'px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer';
+          if (btnGyro) {
+            btnGyro.textContent = 'OFF';
+            btnGyro.className = 'px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer';
+          }
         }
         updateGyroAndPlanarUI();
+        updateMudaGyroButtons();
       }
 
-      function setGyroMode(mode) {
-        if (mode === 'none') { gyroSensorMode = 'none'; setGyroEnabled(false); return; }
+      async function setGyroMode(mode) {
+        if (mode === 'none') { gyroSensorMode = 'none'; await setGyroEnabled(false); return; }
         gyroSensorMode = mode;
-        if (!gyroEnabled) setGyroEnabled(true);
-        else updateGyroAndPlanarUI();
+        if (!gyroEnabled) await setGyroEnabled(true);
+        else {
+          // 既に ON ならリスナーは維持、モードだけ切替
+          attachGyroListeners();
+          updateGyroAndPlanarUI();
+          updateMudaGyroButtons();
+        }
+      }
+
+      function updateMudaGyroButtons() {
+        const map = {
+          none: document.getElementById('m-gyro-none'),
+          orientation: document.getElementById('m-gyro-orient'),
+          motion: document.getElementById('m-gyro-motion'),
+          both: document.getElementById('m-gyro-both'),
+        };
+        const effective = gyroEnabled ? gyroSensorMode : 'none';
+        for (const [k, el] of Object.entries(map)) {
+          if (!el) continue;
+          el.classList.toggle('m-active', k === effective);
+        }
       }
 
       function setPlanarMode(enabled) {
@@ -2337,9 +2443,19 @@ let SIM_W = 500;
       if (btnGyroModeOrient) btnGyroModeOrient.addEventListener('click', () => setGyroMode('orientation'));
       if (btnGyroModeMotion) btnGyroModeMotion.addEventListener('click', () => setGyroMode('motion'));
       if (btnGyroModeBoth) btnGyroModeBoth.addEventListener('click', () => setGyroMode('both'));
+      // MUDA パネル側
+      const mGyroNone = document.getElementById('m-gyro-none');
+      const mGyroOrient = document.getElementById('m-gyro-orient');
+      const mGyroMotion = document.getElementById('m-gyro-motion');
+      const mGyroBoth = document.getElementById('m-gyro-both');
+      if (mGyroNone) mGyroNone.addEventListener('click', () => setGyroMode('none'));
+      if (mGyroOrient) mGyroOrient.addEventListener('click', () => setGyroMode('orientation'));
+      if (mGyroMotion) mGyroMotion.addEventListener('click', () => setGyroMode('motion'));
+      if (mGyroBoth) mGyroBoth.addEventListener('click', () => setGyroMode('both'));
       if (btnPlanarMode) btnPlanarMode.addEventListener('click', () => setPlanarMode(!planarMode));
       if (mPlanar) mPlanar.addEventListener('change', (e) => setPlanarMode(e.target.checked));
       updateGyroAndPlanarUI();
+      updateMudaGyroButtons();
 
       function mudaSyncHoldVisual() {
         const push = document.getElementById('m-hold-push');
