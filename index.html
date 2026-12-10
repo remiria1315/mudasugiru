@@ -1,202 +1,359 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ja">
-  <head>
-    <meta charset="utf-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
-    />
-    <title>無駄NET</title>
-    <meta property="og:title" content="無駄ああ！！！" />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://muda.hiam.f5.si/" />
-    <meta property="og:image" content="https://muda.hiam.f5.si/thumbnail.png" />
-    <meta
-      property="og:description"
-      content="ボールを転がすドパガキ向けサイト"
-    />
-    <meta property="og:site_name" content="無駄net" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Zen+KakuGothic+New:wght@400;700&display=swap"
-      rel="stylesheet"
-    />
-    <link
-      rel="icon"
-      href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y="42" x="50" text-anchor="middle" font-size="42" font-weight="bold" fill="%238888fa">無</text><text y="85" x="50" text-anchor="middle" font-size="42" font-weight="bold" fill="%23fa8888">使</text></svg>'
-    />
-    <link rel="stylesheet" href="style.css" />
-    
-  </head>
-  <body>
-    <canvas id="bg" aria-hidden="true"></canvas>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>無駄すぎるやつ</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link type="text/css" rel="stylesheet" href="css/style.css">
+</head>
+<body class="h-[100dvh] w-screen overflow-hidden relative select-none">
 
-    <div id="debug-overlay" class="debug-overlay ui-hidden">
-      FPS: <span id="dbg-fps">0</span><br />
-      Particles: <span id="dbg-count">0</span><br />
-      Avg Speed: <span id="dbg-speed">0.0</span> px/s
+  <div id="canvas-wrap" class="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-[#10141f] to-[#07090e]">
+    <canvas id="sim-canvas" class="w-full h-full cursor-pointer"></canvas>
+  </div>
+
+  <button id="btn-ui-restore" type="button" class="hidden fixed top-2.5 right-2.5 z-40 px-3 py-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/15 text-xs text-white/85 shadow-lg cursor-pointer">UI表示</button>
+
+  <header id="top-header" class="pointer-events-none fixed top-0 inset-x-0 z-20 p-2.5 sm:p-3 flex flex-wrap items-center justify-between gap-2">
+    <div class="pointer-events-auto flex items-center gap-1 bg-black/55 backdrop-blur-md p-1 rounded-full border border-white/10 shadow-lg">
+      <button id="mode-muda" type="button" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-cyan-500/25 text-cyan-200 border border-cyan-500/50 transition cursor-pointer">
+        MUDA
+      </button>
+      <button id="mode-playground" type="button" class="px-3 py-1.5 rounded-full text-xs font-semibold text-slate-300 hover:bg-white/10 border border-transparent transition cursor-pointer">
+        プレイグラウンド
+      </button>
+      <button id="mode-snow" type="button" class="px-3 py-1.5 rounded-full text-xs font-semibold text-slate-300 hover:bg-white/10 border border-transparent transition cursor-pointer">
+        雪
+      </button>
+      <button id="mode-hourglass" type="button" class="px-3 py-1.5 rounded-full text-xs font-semibold text-slate-300 hover:bg-white/10 border border-transparent transition cursor-pointer">
+        砂時計
+      </button>
     </div>
 
-    <nav>
-      <div class="nav-controls">
-        <button class="tg" id="tg" aria-label="テーマを切り替える">
-          テーマ切替
+    <div class="pointer-events-auto flex items-center gap-1.5 sm:gap-2 text-xs mono bg-black/55 backdrop-blur-md px-3 py-1.5 rounded-full border border-white/10 shadow-lg">
+      <span class="text-slate-400">FPS</span>
+      <span id="stat-fps" class="font-semibold text-emerald-400">60</span>
+      <span class="text-white/15">|</span>
+      <span id="stat-ms" class="font-semibold text-amber-300">0.0ms</span>
+      <span class="text-white/15 hidden sm:inline">|</span>
+      <span id="stat-total" class="font-semibold text-slate-200 hidden sm:inline">3,000粒</span>
+      <button id="btn-sound" type="button" class="ml-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-200 transition cursor-pointer" title="音声切替">
+        <span id="sound-label">音OFF</span>
+      </button>
+      <button id="btn-gpu" type="button" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-200 transition cursor-pointer" title="描画バックエンド切替 (CPU/GPU)">
+        <span id="gpu-label">CPU</span>
+      </button>
+      <button id="btn-theme" type="button" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-200 transition cursor-pointer" title="テーマ切替">
+        <span id="theme-label">黒</span>
+      </button>
+      <button id="btn-ui-toggle" type="button" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-200 transition cursor-pointer" title="UI表示切替 (F1)">
+        UI
+      </button>
+      <button id="btn-settings" type="button" class="px-3 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-sans font-semibold transition cursor-pointer">
+        設定
+      </button>
+    </div>
+  </header>
+
+  <!-- ===== モード別UI（modes/*.html がソース。追加時は registry.js に登録） ===== -->
+  <div id="mode-panels">
+    <!-- hourglass -->
+  <div id="hourglass-hud" class="hidden pointer-events-none fixed top-16 left-3 z-10 flex flex-col gap-0.5 text-[11px] mono bg-black/45 backdrop-blur-sm px-3 py-2 rounded-xl border border-white/10">
+    <div><span class="text-slate-400">種別:</span> <span id="stat-hg-style" class="text-amber-200">実用</span></div>
+    <div><span class="text-slate-400">角度:</span> <span id="stat-angle" class="text-amber-200">0°</span></div>
+    <div><span class="text-slate-400">残り:</span> <span id="stat-timer" class="text-amber-300">01:00</span></div>
+    <div><span class="text-slate-400">上:</span> <span id="stat-top" class="text-amber-300">0</span> <span class="text-slate-500">/</span> <span class="text-slate-400">下:</span> <span id="stat-bottom" class="text-sky-300">0</span></div>
+    <div><span class="text-slate-400">メッシュ:</span> <span id="stat-mesh" class="text-cyan-300">0</span></div>
+  </div>
+
+    <!-- muda -->
+  <div id="muda-hero" class="fixed inset-0 z-[5] pointer-events-none grid place-content-center text-center px-4">
+    <h1 id="m-h" aria-label="MUDA">
+      <span style="--i: 0; --d: -10">M</span><span style="--i: 1; --d: -4">U</span><span style="--i: 2; --d: 4">D</span><span style="--i: 3; --d: 10">A</span>
+    </h1>
+  </div>
+
+  <aside id="muda-panel" hidden class="fixed top-16 right-3 z-30 w-[calc(100vw-24px)] sm:w-80 max-h-[calc(100vh-140px)] overflow-y-auto rounded-2xl p-4 flex flex-col gap-3.5">
+    <div class="flex items-center justify-between">
+      <span class="m-title">MUDA</span>
+      <button type="button" id="m-close" class="m-btn">閉じる</button>
+    </div>
+    <div class="m-sec">
+      <div class="m-title">Simulation</div>
+      <label>
+        <span class="m-lbl">粒子数 <span class="m-val" id="m-val-count">3000</span></span>
+        <input type="range" id="m-count" min="500" max="8000" step="250" value="3000" />
+      </label>
+      <button type="button" id="m-respawn" class="m-btn">粒子を再生成</button>
+      <label>
+        <span class="m-lbl">ダンプ（減衰） <span class="m-val" id="m-val-drag">0.99</span></span>
+        <input type="range" id="m-drag" min="0.80" max="0.999" step="0.005" value="0.99" />
+      </label>
+      <label>
+        <span class="m-lbl">標準引力 <span class="m-val" id="m-val-force">1.8</span></span>
+        <input type="range" id="m-force" min="0.5" max="10" step="0.1" value="1.8" />
+      </label>
+      <label>
+        <span class="m-lbl">渦の強さ <span class="m-val" id="m-val-swirl">0.15</span></span>
+        <input type="range" id="m-swirl" min="0" max="1" step="0.01" value="0.15" />
+      </label>
+      <label class="m-check">コリジョン（反発）<input type="checkbox" id="m-collision" /></label>
+      <label class="m-check">衝突音（効果音）<input type="checkbox" id="m-audio" /></label>
+    </div>
+
+    <div class="m-sec">
+      <div class="m-title">Sensor &amp; Plane</div>
+      <div class="flex flex-col gap-1.5">
+        <span style="font-weight:600;">ジャイロモード</span>
+        <div class="flex flex-wrap items-center gap-1">
+          <button type="button" id="m-gyro-none" class="m-btn">無し</button>
+          <button type="button" id="m-gyro-orient" class="m-btn">向き</button>
+          <button type="button" id="m-gyro-motion" class="m-btn">動き</button>
+          <button type="button" id="m-gyro-both" class="m-btn">向き、動き</button>
+        </div>
+      </div>
+      <label class="m-check">平面モード<input type="checkbox" id="m-planar" /></label>
+    </div>
+
+    <div class="m-sec">
+      <div class="m-title">Graphics</div>
+      <label class="m-check">パス描画（糸）<input type="checkbox" id="m-draw-lines" checked /></label>
+      <label>
+        <span class="m-lbl">粒子サイズ <span class="m-val" id="m-val-size">2px</span></span>
+        <input type="range" id="m-size" min="1" max="10" step="0.5" value="2" />
+      </label>
+      <label>
+        <span class="m-lbl">糸の最小幅 <span class="m-val" id="m-val-min-width">0.5px</span></span>
+        <input type="range" id="m-min-width" min="0.1" max="5" step="0.1" value="0.5" />
+      </label>
+      <label>
+        <span class="m-lbl">糸の最大幅 <span class="m-val" id="m-val-max-width">5.5px</span></span>
+        <input type="range" id="m-max-width" min="0.5" max="15" step="0.5" value="5.5" />
+      </label>
+      <label>
+        <span class="m-lbl">糸の最大距離 <span class="m-val" id="m-val-max-dist">400px</span></span>
+        <input type="range" id="m-max-dist" min="100" max="1000" step="50" value="400" />
+      </label>
+      <label>
+        <span class="m-lbl">発光（Glow） <span class="m-val" id="m-val-glow">10px</span></span>
+        <input type="range" id="m-glow" min="0" max="30" step="1" value="10" />
+      </label>
+    </div>
+  </aside>
+
+  <div id="muda-hold" hidden class="fixed left-3 bottom-24 z-20 flex gap-2">
+    <button type="button" id="m-hold-push" class="m-circle" title="反発 (Shift)">反発<br><small>Shift</small></button>
+    <button type="button" id="m-hold-slow" class="m-circle" title="減衰 (Space)">減衰<br><small>Space</small></button>
+    <button type="button" id="m-hold-strong" class="m-circle" title="強引力 (Ctrl)">強引力<br><small>Ctrl</small></button>
+  </div>
+
+  <div id="muda-debug" hidden>
+    FPS: <span id="m-dbg-fps">0</span><br />
+    Particles: <span id="m-dbg-count">0</span><br />
+    Avg Speed: <span id="m-dbg-speed">0.0</span> px/s
+  </div>
+
+  </div>
+
+  <aside id="settings-panel" class="hidden fixed top-16 right-3 z-30 w-[calc(100vw-24px)] sm:w-80 max-h-[calc(100vh-140px)] overflow-y-auto rounded-2xl border border-white/15 bg-[#0e121c]/92 backdrop-blur-xl p-4 shadow-2xl flex flex-col gap-3.5">
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-bold text-amber-100">設定</span>
+      <button id="btn-close-settings" type="button" class="text-xs text-slate-400 hover:text-white px-2.5 py-1 rounded-full bg-white/5 cursor-pointer">閉じる</button>
+    </div>
+
+    <div id="hourglass-duration-box">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <span class="text-xs text-amber-200 font-semibold">砂時計の動作</span>
+        <div class="flex items-center gap-1" id="hourglass-style-buttons">
+          <button type="button" data-hgstyle="practical" class="hgstyle-btn px-2.5 py-1 rounded-full border border-amber-500/60 bg-amber-500/20 text-[11px] font-semibold text-amber-200 cursor-pointer">実用(物理無)</button>
+          <button type="button" data-hgstyle="play" class="hgstyle-btn px-2.5 py-1 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">お遊び</button>
+        </div>
+      </div>
+      <div class="flex justify-between text-xs mb-1.5">
+        <span class="text-amber-200 font-semibold">砂時計の時間</span>
+        <span id="label-duration" class="mono text-amber-300 font-semibold">60 秒</span>
+      </div>
+      <div class="grid grid-cols-4 gap-1.5 mb-2" id="duration-presets">
+        <button type="button" data-sec="15" class="dur-btn py-1 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">15秒</button>
+        <button type="button" data-sec="30" class="dur-btn py-1 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">30秒</button>
+        <button type="button" data-sec="60" class="dur-btn py-1 rounded-full border border-amber-500/60 bg-amber-500/20 text-[11px] font-semibold text-amber-200 cursor-pointer">1分</button>
+        <button type="button" data-sec="180" class="dur-btn py-1 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">3分</button>
+      </div>
+      <input id="slider-duration" type="range" min="10" max="300" step="5" value="60" class="w-full cursor-pointer" />
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs mb-1.5">
+        <span class="text-slate-300">砂の総量</span>
+        <span id="label-count" class="mono text-amber-300 font-semibold">15,000 粒</span>
+      </div>
+      <div class="grid grid-cols-4 gap-1.5" id="preset-buttons">
+        <button type="button" data-count="5000" class="preset-btn py-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">5千</button>
+        <button type="button" data-count="15000" class="preset-btn py-1.5 rounded-full border border-amber-500/60 bg-amber-500/20 text-[11px] font-semibold text-amber-200 cursor-pointer">1.5万</button>
+        <button type="button" data-count="35000" class="preset-btn py-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">3.5万</button>
+        <button type="button" data-count="60000" class="preset-btn py-1.5 rounded-full border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-[11px] text-red-200 cursor-pointer">6万</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="text-xs text-slate-300 mb-1.5">材質</div>
+      <div class="grid grid-cols-2 gap-1.5" id="material-buttons">
+        <button type="button" data-mat="iron" class="mat-btn py-1.5 px-2.5 rounded-full border border-amber-500/60 bg-amber-500/20 text-xs font-semibold text-amber-200 cursor-pointer">砂鉄</button>
+        <button type="button" data-mat="gold" class="mat-btn py-1.5 px-2.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-xs text-slate-200 cursor-pointer">純金</button>
+        <button type="button" data-mat="quartz" class="mat-btn py-1.5 px-2.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-xs text-slate-200 cursor-pointer">石英</button>
+        <button type="button" data-mat="gem" class="mat-btn py-1.5 px-2.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-xs text-slate-200 cursor-pointer">宝石</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs mb-1">
+        <span class="text-slate-300">粒子サイズ</span>
+        <span id="val-size" class="mono text-amber-300">1.2 px</span>
+      </div>
+      <input id="slider-size" type="range" min="0.5" max="3.5" step="0.1" value="1.2" class="w-full cursor-pointer" />
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs mb-1">
+        <span class="text-slate-300">くびれ幅</span>
+        <span id="val-neck" class="mono text-amber-300">6.0 px</span>
+      </div>
+      <input id="slider-neck" type="range" min="1.0" max="36.0" step="0.5" value="6.0" class="w-full cursor-pointer" />
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs mb-1">
+        <span class="text-slate-300">重力</span>
+        <span id="val-gravity" class="mono text-amber-300">1.2 G</span>
+      </div>
+      <input id="slider-gravity" type="range" min="0.2" max="3.0" step="0.1" value="1.2" class="w-full cursor-pointer" />
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs mb-1">
+        <span class="text-slate-300">演算精度 (サブステップ)</span>
+        <span id="val-substeps" class="mono text-amber-300">2 回</span>
+      </div>
+      <input id="slider-substeps" type="range" min="1" max="4" step="1" value="2" class="w-full cursor-pointer" />
+    </div>
+
+    <div class="pt-2 border-t border-white/10 flex flex-col gap-2">
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-emerald-200">クラスター軽量モード</span>
+        <button id="btn-cluster" type="button" class="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">OFF</button>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-amber-200">厳密コリジョンモード</span>
+        <button id="btn-strict" type="button" class="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">OFF</button>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-cyan-200">三角メッシュ表示</span>
+        <button id="btn-mesh-vis" type="button" class="px-2.5 py-1 rounded-full border border-cyan-500/40 bg-cyan-500/15 text-[11px] font-semibold text-cyan-200 cursor-pointer">OFF</button>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-violet-200">描画・粒子物理</span>
+        <div class="flex items-center gap-1">
+          <button id="btn-backend-cpu" type="button" class="px-2.5 py-1 rounded-full border border-amber-500/60 bg-amber-500/20 text-[11px] font-semibold text-amber-200 cursor-pointer">CPU</button>
+          <button id="btn-backend-gpu" type="button" class="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">GPU</button>
+        </div>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-slate-200">ホワイトテーマ</span>
+        <button id="btn-theme-settings" type="button" class="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">OFF</button>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-sky-200">スマホ傾きセンサー</span>
+        <button id="btn-gyro" type="button" class="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">OFF</button>
+      </div>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs text-sky-200">ジャイロモード</span>
+        <div class="flex flex-wrap items-center justify-end gap-1">
+          <button id="btn-gyro-mode-none" type="button" class="px-2 py-1 rounded-full border border-sky-400/60 bg-sky-500/20 text-[11px] font-semibold text-sky-200 cursor-pointer">無し</button>
+          <button id="btn-gyro-mode-orient" type="button" class="px-2 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">向き</button>
+          <button id="btn-gyro-mode-motion" type="button" class="px-2 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">動き</button>
+          <button id="btn-gyro-mode-both" type="button" class="px-2 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">向き、動き</button>
+        </div>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-indigo-200">平面モード</span>
+        <button id="btn-planar-mode" type="button" class="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">OFF</button>
+      </div>
+    </div>
+  </aside>
+
+  <footer id="toolbox-footer" class="pointer-events-none fixed bottom-0 inset-x-0 z-20 p-2.5 sm:p-3 flex flex-col items-center gap-2">
+    <div id="pg-toolbar" class="hidden pointer-events-auto w-full max-w-2xl rounded-2xl border border-white/15 bg-black/65 backdrop-blur-md p-2.5 flex flex-col gap-2.5 shadow-xl">
+      <div class="grid grid-cols-5 gap-2">
+        <button type="button" data-pgtool="pour" class="pg-tool-btn border border-amber-500/60 bg-amber-500/20 text-[11px] sm:text-xs font-semibold text-amber-200 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="pour" title="クリックでキー割り当て">1</span>
+          <span>注ぐ</span>
+        </button>
+        <button type="button" data-pgtool="hand" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="hand" title="クリックでキー割り当て">2</span>
+          <span>手</span>
+        </button>
+        <button type="button" data-pgtool="wall" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="wall" title="クリックでキー割り当て">3</span>
+          <span>壁描く</span>
+        </button>
+        <button type="button" data-pgtool="erase" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="erase" title="クリックでキー割り当て">4</span>
+          <span>壁消す</span>
+        </button>
+        <button type="button" data-pgtool="stir" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="stir" title="クリックでキー割り当て">5</span>
+          <span>混ぜる</span>
         </button>
       </div>
-    </nav>
 
-    <div class="top-right-controls">
-      <button class="circle-btn" id="mbtn-toggle-ui" aria-label="パネル切替">
-        <span class="btn-label">UI切替</span>
-      </button>
-    </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div class="flex items-center gap-2 flex-1 min-w-[140px]">
+          <span class="text-slate-300 shrink-0">太さ</span>
+          <input id="slider-brush" type="range" min="4" max="36" step="2" value="16" class="w-full cursor-pointer" />
+          <span id="val-brush" class="mono text-cyan-300 shrink-0">16px</span>
+        </div>
 
-    <div class="bottom-left-controls">
-      <button class="circle-btn" id="mbtn-push" aria-label="反発">
-        <span class="btn-label">反発</span>
-      </button>
-      <button class="circle-btn" id="mbtn-slow" aria-label="減衰">
-        <span class="btn-label">減衰</span>
-      </button>
-      <button class="circle-btn" id="mbtn-strong" aria-label="強引力">
-        <span class="btn-label">強引力</span>
-      </button>
-    </div>
+        <div id="snow-controls" class="hidden flex items-center gap-3 flex-1 min-w-[200px]">
+          <div class="flex items-center gap-1.5 flex-1">
+            <span class="text-sky-200 shrink-0">風</span>
+            <input id="slider-wind" type="range" min="-1.5" max="1.5" step="0.1" value="0.2" class="w-full cursor-pointer" />
+          </div>
+          <div class="flex items-center gap-1.5 flex-1">
+            <span class="text-sky-200 shrink-0">雪量</span>
+            <input id="slider-snowrate" type="range" min="0" max="45" step="1" value="8" class="w-full cursor-pointer" />
+          </div>
+        </div>
 
-    <div class="ctrl-panel" id="ctrl-panel">
-      <div class="ctrl-section">
-        <div class="ctrl-section-title">Simulation</div>
-        <label>
-          粒子数 <span class="val-text" id="val-count">3000</span>
-          <input
-            type="range"
-            id="param-count"
-            min="500"
-            max="8000"
-            step="250"
-            value="3000"
-          />
-        </label>
-        <button class="btn-action" id="btn-respawn">粒子を再生成</button>
-
-        <label>
-          ダンプ（減衰） <span class="val-text" id="val-drag">0.99</span>
-          <input
-            type="range"
-            id="param-drag"
-            min="0.80"
-            max="0.999"
-            step="0.005"
-            value="0.99"
-          />
-        </label>
-        <label>
-          標準引力 <span class="val-text" id="val-force">1.8</span>
-          <input
-            type="range"
-            id="param-force"
-            min="0.5"
-            max="10"
-            step="0.1"
-            value="1.8"
-          />
-        </label>
-        <label>
-          渦の強さ <span class="val-text" id="val-swirl">0.15</span>
-          <input
-            type="range"
-            id="param-swirl"
-            min="0"
-            max="1"
-            step="0.01"
-            value="0.15"
-          />
-        </label>
-        <label class="checkbox-label">
-          コリジョン（反発）
-          <input type="checkbox" id="param-collision" />
-        </label>
-        <label class="checkbox-label">
-          衝突音（効果音）
-          <input type="checkbox" id="param-audio" />
-        </label>
-      </div>
-
-      <div class="ctrl-section">
-        <div class="ctrl-section-title">Graphics</div>
-        <label class="checkbox-label">
-          パス描画（糸）
-          <input type="checkbox" id="param-draw-lines" checked />
-        </label>
-        <label>
-          粒子サイズ <span class="val-text" id="val-size">2px</span>
-          <input
-            type="range"
-            id="param-size"
-            min="1"
-            max="10"
-            step="0.5"
-            value="2"
-          />
-        </label>
-        <label>
-          糸の最小幅 <span class="val-text" id="val-min-width">0.5px</span>
-          <input
-            type="range"
-            id="param-min-width"
-            min="0.1"
-            max="5"
-            step="0.1"
-            value="0.5"
-          />
-        </label>
-        <label>
-          糸の最大幅 <span class="val-text" id="val-max-width">5.5px</span>
-          <input
-            type="range"
-            id="param-max-width"
-            min="0.5"
-            max="15"
-            step="0.5"
-            value="5.5"
-          />
-        </label>
-        <label>
-          糸の最大距離 <span class="val-text" id="val-max-dist">400px</span>
-          <input
-            type="range"
-            id="param-max-dist"
-            min="100"
-            max="1000"
-            step="50"
-            value="400"
-          />
-        </label>
-        <label>
-          発光（Glow） <span class="val-text" id="val-glow">10px</span>
-          <input
-            type="range"
-            id="param-glow"
-            min="0"
-            max="30"
-            step="1"
-            value="10"
-          />
-        </label>
+        <div class="flex items-center gap-1.5">
+          <button id="btn-pg-fill" type="button" class="px-2.5 py-1 rounded-full bg-amber-600/30 hover:bg-amber-600/45 border border-amber-500/40 text-amber-200 font-semibold cursor-pointer">追加</button>
+          <button id="btn-pg-clear-sand" type="button" class="px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 cursor-pointer">粒クリア</button>
+          <button id="btn-pg-clear-wall" type="button" class="px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 cursor-pointer">壁クリア</button>
+        </div>
       </div>
     </div>
 
-    <main>
-      <header class="hero">
-        <h1 id="h" aria-label="無駄遣い">
-          <span style="--i: 0; --d: -10">無</span>
-          <span style="--i: 1; --d: -4">駄</span>
-          <span style="--i: 2; --d: 4">遣</span>
-          <span style="--i: 3; --d: 10">い</span>
-        </h1>
-      </header>
-    </main>
-    <script src="main.js"></script>
-  </body>
+    <!-- 共通操作ボタン -->
+    <div class="pointer-events-auto flex items-center gap-2 bg-black/55 backdrop-blur-md p-1.5 rounded-full border border-white/10 shadow-lg">
+      <button id="btn-flip" type="button" class="py-1.5 px-4 rounded-full bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 text-white font-semibold text-xs sm:text-sm transition active:scale-95 cursor-pointer">
+        反転
+      </button>
+      <button id="btn-shake" type="button" class="py-1.5 px-4 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-100 font-semibold text-xs sm:text-sm transition active:scale-95 cursor-pointer">
+        揺らす
+      </button>
+      <button id="btn-reset" type="button" class="py-1.5 px-4 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 font-semibold text-xs sm:text-sm transition active:scale-95 cursor-pointer">
+        リセット
+      </button>
+    </div>
+  </footer>
+
+  <!-- モード登録表 → モード拡張ポイント → 本体 -->
+  <script src="js/gpu-renderer.js"></script>
+  <script src="js/registry.js"></script>
+  <script src="js/modes/muda.js"></script>
+  <script src="js/modes/playground.js"></script>
+  <script src="js/modes/snow.js"></script>
+  <script src="js/modes/hourglass.js"></script>
+  <script src="js/app.js"></script>
+</body>
 </html>
