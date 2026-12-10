@@ -1,0 +1,2681 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>無駄すぎるやつ</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link type="text/css" rel="stylesheet" href="style.css">
+</head>
+<body class="h-[100dvh] w-screen overflow-hidden relative select-none">
+
+  <div id="canvas-wrap" class="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-[#10141f] to-[#07090e]">
+    <canvas id="sim-canvas" class="w-full h-full cursor-pointer"></canvas>
+  </div>
+
+  <button id="btn-ui-restore" type="button" class="hidden fixed top-2.5 right-2.5 z-40 px-3 py-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/15 text-xs text-white/85 shadow-lg cursor-pointer">UI表示</button>
+
+  <header id="top-header" class="pointer-events-none fixed top-0 inset-x-0 z-20 p-2.5 sm:p-3 flex flex-wrap items-center justify-between gap-2">
+    <div class="pointer-events-auto flex items-center gap-1 bg-black/55 backdrop-blur-md p-1 rounded-full border border-white/10 shadow-lg">
+      <button id="mode-muda" type="button" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-cyan-500/25 text-cyan-200 border border-cyan-500/50 transition cursor-pointer">
+        MUDA
+      </button>
+      <button id="mode-playground" type="button" class="px-3 py-1.5 rounded-full text-xs font-semibold text-slate-300 hover:bg-white/10 border border-transparent transition cursor-pointer">
+        プレイグラウンド
+      </button>
+      <button id="mode-snow" type="button" class="px-3 py-1.5 rounded-full text-xs font-semibold text-slate-300 hover:bg-white/10 border border-transparent transition cursor-pointer">
+        雪
+      </button>
+      <button id="mode-hourglass" type="button" class="px-3 py-1.5 rounded-full text-xs font-semibold text-slate-300 hover:bg-white/10 border border-transparent transition cursor-pointer">
+        砂時計
+      </button>
+    </div>
+
+    <div class="pointer-events-auto flex items-center gap-1.5 sm:gap-2 text-xs mono bg-black/55 backdrop-blur-md px-3 py-1.5 rounded-full border border-white/10 shadow-lg">
+      <span class="text-slate-400">FPS</span>
+      <span id="stat-fps" class="font-semibold text-emerald-400">60</span>
+      <span class="text-white/15">|</span>
+      <span id="stat-ms" class="font-semibold text-amber-300">0.0ms</span>
+      <span class="text-white/15 hidden sm:inline">|</span>
+      <span id="stat-total" class="font-semibold text-slate-200 hidden sm:inline">3,000粒</span>
+      <button id="btn-sound" type="button" class="ml-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-200 transition cursor-pointer" title="音声切替">
+        <span id="sound-label">音OFF</span>
+      </button>
+      <button id="btn-theme" type="button" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-200 transition cursor-pointer" title="テーマ切替">
+        <span id="theme-label">黒</span>
+      </button>
+      <button id="btn-ui-toggle" type="button" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-200 transition cursor-pointer" title="UI表示切替 (F1)">
+        UI
+      </button>
+      <button id="btn-settings" type="button" class="px-3 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-sans font-semibold transition cursor-pointer">
+        設定
+      </button>
+    </div>
+  </header>
+
+  <div id="hourglass-hud" class="hidden pointer-events-none fixed top-16 left-3 z-10 flex flex-col gap-0.5 text-[11px] mono bg-black/45 backdrop-blur-sm px-3 py-2 rounded-xl border border-white/10">
+    <div><span class="text-slate-400">種別:</span> <span id="stat-hg-style" class="text-amber-200">実用</span></div>
+    <div><span class="text-slate-400">角度:</span> <span id="stat-angle" class="text-amber-200">0°</span></div>
+    <div><span class="text-slate-400">残り:</span> <span id="stat-timer" class="text-amber-300">01:00</span></div>
+    <div><span class="text-slate-400">上:</span> <span id="stat-top" class="text-amber-300">0</span> <span class="text-slate-500">/</span> <span class="text-slate-400">下:</span> <span id="stat-bottom" class="text-sky-300">0</span></div>
+    <div><span class="text-slate-400">メッシュ:</span> <span id="stat-mesh" class="text-cyan-300">0</span></div>
+  </div>
+
+  <aside id="settings-panel" class="hidden fixed top-16 right-3 z-30 w-[calc(100vw-24px)] sm:w-80 max-h-[calc(100vh-140px)] overflow-y-auto rounded-2xl border border-white/15 bg-[#0e121c]/92 backdrop-blur-xl p-4 shadow-2xl flex flex-col gap-3.5">
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-bold text-amber-100">設定</span>
+      <button id="btn-close-settings" type="button" class="text-xs text-slate-400 hover:text-white px-2.5 py-1 rounded-full bg-white/5 cursor-pointer">閉じる</button>
+    </div>
+
+    <div id="hourglass-duration-box">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <span class="text-xs text-amber-200 font-semibold">砂時計の動作</span>
+        <div class="flex items-center gap-1" id="hourglass-style-buttons">
+          <button type="button" data-hgstyle="practical" class="hgstyle-btn px-2.5 py-1 rounded-full border border-amber-500/60 bg-amber-500/20 text-[11px] font-semibold text-amber-200 cursor-pointer">実用(物理無)</button>
+          <button type="button" data-hgstyle="play" class="hgstyle-btn px-2.5 py-1 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">お遊び</button>
+        </div>
+      </div>
+      <div class="flex justify-between text-xs mb-1.5">
+        <span class="text-amber-200 font-semibold">砂時計の時間</span>
+        <span id="label-duration" class="mono text-amber-300 font-semibold">60 秒</span>
+      </div>
+      <div class="grid grid-cols-4 gap-1.5 mb-2" id="duration-presets">
+        <button type="button" data-sec="15" class="dur-btn py-1 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">15秒</button>
+        <button type="button" data-sec="30" class="dur-btn py-1 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">30秒</button>
+        <button type="button" data-sec="60" class="dur-btn py-1 rounded-full border border-amber-500/60 bg-amber-500/20 text-[11px] font-semibold text-amber-200 cursor-pointer">1分</button>
+        <button type="button" data-sec="180" class="dur-btn py-1 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">3分</button>
+      </div>
+      <input id="slider-duration" type="range" min="10" max="300" step="5" value="60" class="w-full cursor-pointer" />
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs mb-1.5">
+        <span class="text-slate-300">砂の総量</span>
+        <span id="label-count" class="mono text-amber-300 font-semibold">15,000 粒</span>
+      </div>
+      <div class="grid grid-cols-4 gap-1.5" id="preset-buttons">
+        <button type="button" data-count="5000" class="preset-btn py-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">5千</button>
+        <button type="button" data-count="15000" class="preset-btn py-1.5 rounded-full border border-amber-500/60 bg-amber-500/20 text-[11px] font-semibold text-amber-200 cursor-pointer">1.5万</button>
+        <button type="button" data-count="35000" class="preset-btn py-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer">3.5万</button>
+        <button type="button" data-count="60000" class="preset-btn py-1.5 rounded-full border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-[11px] text-red-200 cursor-pointer">6万</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="text-xs text-slate-300 mb-1.5">材質</div>
+      <div class="grid grid-cols-2 gap-1.5" id="material-buttons">
+        <button type="button" data-mat="iron" class="mat-btn py-1.5 px-2.5 rounded-full border border-amber-500/60 bg-amber-500/20 text-xs font-semibold text-amber-200 cursor-pointer">砂鉄</button>
+        <button type="button" data-mat="gold" class="mat-btn py-1.5 px-2.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-xs text-slate-200 cursor-pointer">純金</button>
+        <button type="button" data-mat="quartz" class="mat-btn py-1.5 px-2.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-xs text-slate-200 cursor-pointer">石英</button>
+        <button type="button" data-mat="gem" class="mat-btn py-1.5 px-2.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-xs text-slate-200 cursor-pointer">宝石</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs mb-1">
+        <span class="text-slate-300">粒子サイズ</span>
+        <span id="val-size" class="mono text-amber-300">1.2 px</span>
+      </div>
+      <input id="slider-size" type="range" min="0.5" max="3.5" step="0.1" value="1.2" class="w-full cursor-pointer" />
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs mb-1">
+        <span class="text-slate-300">くびれ幅</span>
+        <span id="val-neck" class="mono text-amber-300">6.0 px</span>
+      </div>
+      <input id="slider-neck" type="range" min="1.0" max="36.0" step="0.5" value="6.0" class="w-full cursor-pointer" />
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs mb-1">
+        <span class="text-slate-300">重力</span>
+        <span id="val-gravity" class="mono text-amber-300">1.2 G</span>
+      </div>
+      <input id="slider-gravity" type="range" min="0.2" max="3.0" step="0.1" value="1.2" class="w-full cursor-pointer" />
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs mb-1">
+        <span class="text-slate-300">演算精度 (サブステップ)</span>
+        <span id="val-substeps" class="mono text-amber-300">2 回</span>
+      </div>
+      <input id="slider-substeps" type="range" min="1" max="4" step="1" value="2" class="w-full cursor-pointer" />
+    </div>
+
+    <div class="pt-2 border-t border-white/10 flex flex-col gap-2">
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-emerald-200">クラスター軽量モード</span>
+        <button id="btn-cluster" type="button" class="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">OFF</button>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-amber-200">厳密コリジョンモード</span>
+        <button id="btn-strict" type="button" class="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">OFF</button>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-cyan-200">三角メッシュ表示</span>
+        <button id="btn-mesh-vis" type="button" class="px-2.5 py-1 rounded-full border border-cyan-500/40 bg-cyan-500/15 text-[11px] font-semibold text-cyan-200 cursor-pointer">OFF</button>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-slate-200">ホワイトテーマ</span>
+        <button id="btn-theme-settings" type="button" class="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">OFF</button>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-sky-200">スマホ傾きセンサー</span>
+        <button id="btn-gyro" type="button" class="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">OFF</button>
+      </div>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs text-sky-200">ジャイロモード</span>
+        <div class="flex flex-wrap items-center justify-end gap-1">
+          <button id="btn-gyro-mode-none" type="button" class="px-2 py-1 rounded-full border border-sky-400/60 bg-sky-500/20 text-[11px] font-semibold text-sky-200 cursor-pointer">無し</button>
+          <button id="btn-gyro-mode-orient" type="button" class="px-2 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">向き</button>
+          <button id="btn-gyro-mode-motion" type="button" class="px-2 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">動き</button>
+          <button id="btn-gyro-mode-both" type="button" class="px-2 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">向き、動き</button>
+        </div>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-indigo-200">平面モード</span>
+        <button id="btn-planar-mode" type="button" class="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer">OFF</button>
+      </div>
+    </div>
+  </aside>
+
+  <footer id="toolbox-footer" class="pointer-events-none fixed bottom-0 inset-x-0 z-20 p-2.5 sm:p-3 flex flex-col items-center gap-2">
+    <div id="pg-toolbar" class="hidden pointer-events-auto w-full max-w-2xl rounded-2xl border border-white/15 bg-black/65 backdrop-blur-md p-2.5 flex flex-col gap-2.5 shadow-xl">
+      <div class="grid grid-cols-5 gap-2">
+        <button type="button" data-pgtool="pour" class="pg-tool-btn border border-amber-500/60 bg-amber-500/20 text-[11px] sm:text-xs font-semibold text-amber-200 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="pour" title="クリックでキー割り当て">1</span>
+          <span>注ぐ</span>
+        </button>
+        <button type="button" data-pgtool="hand" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="hand" title="クリックでキー割り当て">2</span>
+          <span>手</span>
+        </button>
+        <button type="button" data-pgtool="wall" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="wall" title="クリックでキー割り当て">3</span>
+          <span>壁描く</span>
+        </button>
+        <button type="button" data-pgtool="erase" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="erase" title="クリックでキー割り当て">4</span>
+          <span>壁消す</span>
+        </button>
+        <button type="button" data-pgtool="stir" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="stir" title="クリックでキー割り当て">5</span>
+          <span>混ぜる</span>
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div class="flex items-center gap-2 flex-1 min-w-[140px]">
+          <span class="text-slate-300 shrink-0">太さ</span>
+          <input id="slider-brush" type="range" min="4" max="36" step="2" value="16" class="w-full cursor-pointer" />
+          <span id="val-brush" class="mono text-cyan-300 shrink-0">16px</span>
+        </div>
+
+        <div id="snow-controls" class="hidden flex items-center gap-3 flex-1 min-w-[200px]">
+          <div class="flex items-center gap-1.5 flex-1">
+            <span class="text-sky-200 shrink-0">風</span>
+            <input id="slider-wind" type="range" min="-1.5" max="1.5" step="0.1" value="0.2" class="w-full cursor-pointer" />
+          </div>
+          <div class="flex items-center gap-1.5 flex-1">
+            <span class="text-sky-200 shrink-0">雪量</span>
+            <input id="slider-snowrate" type="range" min="0" max="45" step="3" value="18" class="w-full cursor-pointer" />
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button id="btn-pg-fill" type="button" class="px-2.5 py-1 rounded-full bg-amber-600/30 hover:bg-amber-600/45 border border-amber-500/40 text-amber-200 font-semibold cursor-pointer">追加</button>
+          <button id="btn-pg-clear-sand" type="button" class="px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 cursor-pointer">粒クリア</button>
+          <button id="btn-pg-clear-wall" type="button" class="px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 cursor-pointer">壁クリア</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pointer-events-auto flex items-center gap-2 bg-black/55 backdrop-blur-md p-1.5 rounded-full border border-white/10 shadow-lg">
+      <button id="btn-flip" type="button" class="py-1.5 px-4 rounded-full bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 text-white font-semibold text-xs sm:text-sm transition active:scale-95 cursor-pointer">
+        反転
+      </button>
+      <button id="btn-shake" type="button" class="py-1.5 px-4 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-slate-100 font-semibold text-xs sm:text-sm transition active:scale-95 cursor-pointer">
+        揺らす
+      </button>
+      <button id="btn-reset" type="button" class="py-1.5 px-4 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 font-semibold text-xs sm:text-sm transition active:scale-95 cursor-pointer">
+        リセット
+      </button>
+    </div>
+  </footer>
+
+  <div id="muda-hero" class="fixed inset-0 z-[5] pointer-events-none grid place-content-center text-center px-4">
+    <h1 id="m-h" aria-label="MUDA">
+      <span style="--i: 0; --d: -10">M</span><span style="--i: 1; --d: -4">U</span><span style="--i: 2; --d: 4">D</span><span style="--i: 3; --d: 10">A</span>
+    </h1>
+  </div>
+
+  <aside id="muda-panel" hidden class="fixed top-16 right-3 z-30 w-[calc(100vw-24px)] sm:w-80 max-h-[calc(100vh-140px)] overflow-y-auto rounded-2xl p-4 flex flex-col gap-3.5">
+    <div class="flex items-center justify-between">
+      <span class="m-title">MUDA</span>
+      <button type="button" id="m-close" class="m-btn">閉じる</button>
+    </div>
+    <div class="m-sec">
+      <div class="m-title">Simulation</div>
+      <label>
+        <span class="m-lbl">粒子数 <span class="m-val" id="m-val-count">3000</span></span>
+        <input type="range" id="m-count" min="500" max="8000" step="250" value="3000" />
+      </label>
+      <button type="button" id="m-respawn" class="m-btn">粒子を再生成</button>
+      <label>
+        <span class="m-lbl">ダンプ（減衰） <span class="m-val" id="m-val-drag">0.99</span></span>
+        <input type="range" id="m-drag" min="0.80" max="0.999" step="0.005" value="0.99" />
+      </label>
+      <label>
+        <span class="m-lbl">標準引力 <span class="m-val" id="m-val-force">1.8</span></span>
+        <input type="range" id="m-force" min="0.5" max="10" step="0.1" value="1.8" />
+      </label>
+      <label>
+        <span class="m-lbl">渦の強さ <span class="m-val" id="m-val-swirl">0.15</span></span>
+        <input type="range" id="m-swirl" min="0" max="1" step="0.01" value="0.15" />
+      </label>
+      <label class="m-check">コリジョン（反発）<input type="checkbox" id="m-collision" /></label>
+      <label class="m-check">衝突音（効果音）<input type="checkbox" id="m-audio" /></label>
+    </div>
+
+    <div class="m-sec">
+      <div class="m-title">Sensor &amp; Plane</div>
+      <div class="flex flex-col gap-1.5">
+        <span style="font-weight:600;">ジャイロモード</span>
+        <div class="flex flex-wrap items-center gap-1">
+          <button type="button" id="m-gyro-none" class="m-btn">無し</button>
+          <button type="button" id="m-gyro-orient" class="m-btn">向き</button>
+          <button type="button" id="m-gyro-motion" class="m-btn">動き</button>
+          <button type="button" id="m-gyro-both" class="m-btn">向き、動き</button>
+        </div>
+      </div>
+      <label class="m-check">平面モード<input type="checkbox" id="m-planar" /></label>
+    </div>
+
+    <div class="m-sec">
+      <div class="m-title">Graphics</div>
+      <label class="m-check">パス描画（糸）<input type="checkbox" id="m-draw-lines" checked /></label>
+      <label>
+        <span class="m-lbl">粒子サイズ <span class="m-val" id="m-val-size">2px</span></span>
+        <input type="range" id="m-size" min="1" max="10" step="0.5" value="2" />
+      </label>
+      <label>
+        <span class="m-lbl">糸の最小幅 <span class="m-val" id="m-val-min-width">0.5px</span></span>
+        <input type="range" id="m-min-width" min="0.1" max="5" step="0.1" value="0.5" />
+      </label>
+      <label>
+        <span class="m-lbl">糸の最大幅 <span class="m-val" id="m-val-max-width">5.5px</span></span>
+        <input type="range" id="m-max-width" min="0.5" max="15" step="0.5" value="5.5" />
+      </label>
+      <label>
+        <span class="m-lbl">糸の最大距離 <span class="m-val" id="m-val-max-dist">400px</span></span>
+        <input type="range" id="m-max-dist" min="100" max="1000" step="50" value="400" />
+      </label>
+      <label>
+        <span class="m-lbl">発光（Glow） <span class="m-val" id="m-val-glow">10px</span></span>
+        <input type="range" id="m-glow" min="0" max="30" step="1" value="10" />
+      </label>
+    </div>
+  </aside>
+
+  <div id="muda-hold" hidden class="fixed left-3 bottom-24 z-20 flex gap-2">
+    <button type="button" id="m-hold-push" class="m-circle">反発</button>
+    <button type="button" id="m-hold-slow" class="m-circle">減衰</button>
+    <button type="button" id="m-hold-strong" class="m-circle">強引力</button>
+  </div>
+
+  <div id="muda-debug" hidden>
+    FPS: <span id="m-dbg-fps">0</span><br />
+    Particles: <span id="m-dbg-count">0</span><br />
+    Avg Speed: <span id="m-dbg-speed">0.0</span> px/s
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      let SIM_W = 500;
+      let SIM_H = 700;
+      const HALF_H = 290;
+      const BULB_R = 185;
+      let PG_HALF_W = 240;
+      let PG_HALF_H = 340;
+
+      const MATERIALS = {
+        iron: {
+          friction: 0.72, restitution: 0.08,
+          palette: [[42,46,54],[58,63,72],[74,80,92],[92,98,110],[32,35,42]]
+        },
+        gold: {
+          friction: 0.35, restitution: 0.15,
+          palette: [[245,190,60],[225,165,35],[255,215,100],[200,140,25],[250,200,75]]
+        },
+        quartz: {
+          friction: 0.52, restitution: 0.12,
+          palette: [[230,206,168],[214,184,140],[242,222,188],[196,164,120],[220,194,152]]
+        },
+        gem: {
+          friction: 0.28, restitution: 0.38,
+          palette: [[235,70,95],[65,185,245],[70,215,145],[185,105,245],[245,195,75]]
+        },
+        snow: {
+          friction: 0.88, restitution: 0.02,
+          palette: [[248,250,255],[224,242,254],[238,246,255],[205,232,254],[255,255,255]]
+        }
+      };
+
+      let simMode = 'muda';
+      let grainCount = 15000;
+      let activeGrainCount = 3000;
+      let arrayCapacity = 15000;
+      let customGrainSize = null;
+      let grainRadius = 1.2;
+      let neckHalfW = 6.0;
+      let gravityG = 1.2;
+      let substeps = 2;
+      let currentMat = 'iron';
+      let strictMode = false;
+      let clusterMode = false;
+      let showMeshOverlay = false;
+      let isLightTheme = false;
+      let planarMode = false;
+      let gyroEnabled = false;
+      let gyroSensorMode = 'none';
+      let gyroAccelX = 0;
+      let gyroAccelY = 0;
+      let pinchY = 0;
+      let lastWakeTheta = 0;
+      let settledCount = 0;
+      let hourglassStyle = 'practical'; // 'practical' (物理演算無) | 'play' (お遊び・物理演算有)
+      let hourglassDurationSec = 60;
+      let hourglassElapsedSec = 0;
+      let lastHourglassTickMs = 0;
+      let hourglassTotalPourable = 15000;
+      let theta = 0;
+      let targetTheta = 0;
+      let omega = 0;
+      let isDragging = false;
+      let dragStartAngle = 0;
+      let dragBaseTheta = 0;
+
+      let pgTool = 'pour';
+      let pgBrushRadius = 16;
+      let isPgPointerDown = false;
+      let isPgHover = false;
+      let pgPointerX = 0;
+      let pgPointerY = 0;
+      let pgPrevX = 0;
+      let pgPrevY = 0;
+      let snowTime = 0;
+      let snowWind = 0.2;
+      let snowRate = 18;
+
+      const KEYBIND_STORAGE_KEY = 'sim_pg_tool_keybinds_v1';
+      const DEFAULT_KEYBINDS = { pour: '1', hand: '2', wall: '3', erase: '4', stir: '5' };
+      let keybindings = loadKeybindings();
+      let listeningTool = null;
+
+      function loadKeybindings() {
+        try {
+          const raw = localStorage.getItem(KEYBIND_STORAGE_KEY);
+          if (!raw) return { ...DEFAULT_KEYBINDS };
+          const parsed = JSON.parse(raw);
+          return {
+            pour: parsed.pour || DEFAULT_KEYBINDS.pour,
+            hand: parsed.hand || DEFAULT_KEYBINDS.hand,
+            wall: parsed.wall || DEFAULT_KEYBINDS.wall,
+            erase: parsed.erase || DEFAULT_KEYBINDS.erase,
+            stir: parsed.stir || DEFAULT_KEYBINDS.stir
+          };
+        } catch (_) {
+          return { ...DEFAULT_KEYBINDS };
+        }
+      }
+
+      function saveKeybindings() {
+        try { localStorage.setItem(KEYBIND_STORAGE_KEY, JSON.stringify(keybindings)); } catch (_) {}
+      }
+
+      function normalizeKeyCode(e) {
+        if (!e || !e.key) return null;
+        if (['Shift', 'Control', 'Alt', 'Meta', 'Escape', 'F1', 'Tab'].includes(e.key)) return null;
+        if (e.key === ' ') return 'Space';
+        return e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      }
+
+      function renderKeybindBadges() {
+        document.querySelectorAll('.pg-keybind').forEach((badge) => {
+          const tool = badge.dataset.bindTool;
+          if (!tool) return;
+          if (listeningTool === tool) {
+            badge.textContent = '...';
+            badge.classList.add('is-listening');
+          } else {
+            badge.classList.remove('is-listening');
+            const k = keybindings[tool] || DEFAULT_KEYBINDS[tool];
+            badge.textContent = k === 'Space' ? 'SPC' : String(k).toUpperCase();
+          }
+        });
+      }
+
+      document.querySelectorAll('.pg-keybind').forEach((badge) => {
+        badge.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const tool = badge.dataset.bindTool;
+          if (!tool) return;
+          listeningTool = (listeningTool === tool) ? null : tool;
+          renderKeybindBadges();
+        });
+      });
+
+      function isMobileMode() {
+        const narrowScreen = window.matchMedia
+          ? window.matchMedia('(max-width: 768px)').matches
+          : (window.innerWidth <= 768);
+        const touchCapable = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+        return narrowScreen && touchCapable;
+      }
+
+      let px = new Float32Array(arrayCapacity);
+      let py = new Float32Array(arrayCapacity);
+      let vx = new Float32Array(arrayCapacity);
+      let vy = new Float32Array(arrayCapacity);
+      let pColor = new Uint32Array(arrayCapacity);
+      let pSide = new Int8Array(arrayCapacity);
+      let pState = new Uint8Array(arrayCapacity);
+      let pSleepTimer = new Uint8Array(arrayCapacity);
+      let cellSize = 3;
+      let gridCols = 0;
+      let gridRows = 0;
+      let gridHead = new Int32Array(1);
+      let gridNext = new Int32Array(arrayCapacity);
+
+      const MESH_STEP = 2;
+      let MESH_W = 250;
+      let MESH_H = 350;
+      let meshGrid = new Uint8Array(MESH_W * MESH_H);
+      let pgWallGrid = new Uint8Array(MESH_W * MESH_H);
+
+      const TRI_STEP = 6;
+      let TRI_W = 84;
+      let TRI_H = 117;
+      let TRI_COUNT = TRI_W * TRI_H * 2;
+      let triOcc = new Uint8Array(TRI_COUNT);
+      let triColor = new Uint32Array(TRI_COUNT);
+      let triVx = new Float32Array(TRI_COUNT);
+      let triVy = new Float32Array(TRI_COUNT);
+
+      const CL_STEP = 5;
+      let CL_W = 102;
+      let CL_H = 142;
+      let clCount = new Int32Array(CL_W * CL_H);
+      let clVx = new Float32Array(CL_W * CL_H);
+      let clVy = new Float32Array(CL_W * CL_H);
+
+      const offCanvas = document.createElement('canvas');
+      const offCtx = offCanvas.getContext('2d');
+      let imgData, buf32;
+
+      const canvas = document.getElementById('sim-canvas');
+      const ctx = canvas.getContext('2d');
+      const canvasWrap = document.getElementById('canvas-wrap');
+
+      function updatePinchY() {
+        pinchY = 0;
+      }
+
+      function rebuildSpatialGrid() {
+        const d = grainRadius * 2;
+        cellSize = Math.max(2, Math.ceil(d));
+        gridCols = Math.ceil(SIM_W / cellSize) + 2;
+        gridRows = Math.ceil(SIM_H / cellSize) + 2;
+        gridHead = new Int32Array(gridCols * gridRows);
+        updatePinchY();
+      }
+
+      function rebuildSimBuffers() {
+        offCanvas.width = SIM_W;
+        offCanvas.height = SIM_H;
+        imgData = offCtx.createImageData(SIM_W, SIM_H);
+        buf32 = new Uint32Array(imgData.data.buffer);
+
+        MESH_W = Math.floor(SIM_W / MESH_STEP);
+        MESH_H = Math.floor(SIM_H / MESH_STEP);
+        meshGrid = new Uint8Array(MESH_W * MESH_H);
+        pgWallGrid = new Uint8Array(MESH_W * MESH_H);
+
+        TRI_W = Math.ceil(SIM_W / TRI_STEP);
+        TRI_H = Math.ceil(SIM_H / TRI_STEP);
+        TRI_COUNT = TRI_W * TRI_H * 2;
+        triOcc = new Uint8Array(TRI_COUNT);
+        triColor = new Uint32Array(TRI_COUNT);
+        triVx = new Float32Array(TRI_COUNT);
+        triVy = new Float32Array(TRI_COUNT);
+
+        CL_W = Math.ceil(SIM_W / CL_STEP) + 2;
+        CL_H = Math.ceil(SIM_H / CL_STEP) + 2;
+        clCount = new Int32Array(CL_W * CL_H);
+        clVx = new Float32Array(CL_W * CL_H);
+        clVy = new Float32Array(CL_W * CL_H);
+
+        rebuildSpatialGrid();
+      }
+
+      function syncSimDimensionsToViewport() {
+        const rect = canvasWrap.getBoundingClientRect();
+        if (simMode === 'hourglass') {
+          SIM_W = 500;
+          SIM_H = 700;
+        } else {
+          const ar = Math.max(0.5, rect.width / Math.max(1, rect.height));
+          SIM_H = 540;
+          SIM_W = Math.max(320, Math.min(1100, Math.round((SIM_H * ar) / 2) * 2));
+          PG_HALF_W = SIM_W * 0.5 - 6;
+          PG_HALF_H = SIM_H * 0.5 - 6;
+        }
+        rebuildSimBuffers();
+      }
+
+      function getTriIndex(x, y) {
+        const halfW = SIM_W * 0.5;
+        const halfH = SIM_H * 0.5;
+        const cx = Math.floor((x + halfW) / TRI_STEP);
+        const cy = Math.floor((y + halfH) / TRI_STEP);
+        if (cx < 0 || cx >= TRI_W || cy < 0 || cy >= TRI_H) return -1;
+        const lx = (x + halfW) - cx * TRI_STEP;
+        const ly = (y + halfH) - cy * TRI_STEP;
+        const diagType = (cx + cy) & 1;
+        const sub = diagType === 0 ? ((lx + ly > TRI_STEP) ? 1 : 0) : ((lx > ly) ? 1 : 0);
+        return (cy * TRI_W + cx) * 2 + sub;
+      }
+
+      function getTriNormal() {
+        return [0, -1];
+      }
+
+      function stampGrainToMesh(x, y, col) {
+        const halfW = SIM_W * 0.5;
+        const halfH = SIM_H * 0.5;
+        const mx = Math.floor((x + halfW) / MESH_STEP);
+        const my = Math.floor((y + halfH) / MESH_STEP);
+        if (mx >= 0 && mx < MESH_W && my >= 0 && my < MESH_H) {
+          meshGrid[my * MESH_W + mx] = 1;
+        }
+        const tIdx = getTriIndex(x, y);
+        if (tIdx >= 0) {
+          triOcc[tIdx] = 1;
+          triColor[tIdx] = col;
+          triVx[tIdx] = 0;
+          triVy[tIdx] = 0;
+        }
+      }
+
+      function wakeAllGrains() {
+        if (settledCount === 0 && activeGrainCount === 0) return;
+        meshGrid.fill(0);
+        triOcc.fill(0);
+        triVx.fill(0);
+        triVy.fill(0);
+        for (let i = 0; i < activeGrainCount; i++) {
+          if (pState[i] !== 0) {
+            pState[i] = 0;
+            pSleepTimer[i] = 0;
+          }
+        }
+        settledCount = 0;
+      }
+
+      function getWallProfile(y) {
+        const safeNeck = Math.max(0.5, neckHalfW);
+        const ay = Math.abs(y);
+        const neckFlatH = 12;
+        if (ay <= neckFlatH) {
+          return { r: safeNeck, drdy: 0 };
+        }
+        const rem = Math.min(1, (ay - neckFlatH) / Math.max(1, (HALF_H - neckFlatH)));
+        const ease = Math.pow(rem, 0.62);
+        const r = safeNeck + (BULB_R - safeNeck) * ease;
+        const drday = (BULB_R - safeNeck) * 0.62 * Math.pow(Math.max(0.0001, rem), -0.38) / Math.max(1, (HALF_H - neckFlatH));
+        const drdy = y >= 0 ? drday : -drday;
+        return { r, drdy };
+      }
+
+      function stepTriangleMeshPhysics(gx, gy) {
+        if (settledCount === 0) return;
+        const gMag = Math.hypot(gx, gy);
+        if (gMag < 0.0005) return;
+        const nx = gx / gMag;
+        const ny = gy / gMag;
+        const halfW = SIM_W * 0.5;
+        const halfH = SIM_H * 0.5;
+
+        for (let cy = TRI_H - 1; cy >= 0; cy--) {
+          const y0 = cy * TRI_STEP - halfH + TRI_STEP * 0.5;
+          for (let cx = 0; cx < TRI_W; cx++) {
+            const x0 = cx * TRI_STEP - halfW + TRI_STEP * 0.5;
+            const base = (cy * TRI_W + cx) * 2;
+            for (let sub = 0; sub < 2; sub++) {
+              const idx = base + sub;
+              if (triOcc[idx] === 0) continue;
+              const checkX = x0 + nx * (TRI_STEP * 0.85);
+              const checkY = y0 + ny * (TRI_STEP * 0.85);
+              const belowIdx = getTriIndex(checkX, checkY);
+              if (belowIdx >= 0 && triOcc[belowIdx] === 0) {
+                const insideWall = simMode === 'hourglass'
+                  ? (Math.abs(checkY) <= HALF_H && Math.abs(checkX) < getWallProfile(checkY).r - grainRadius)
+                  : (Math.abs(checkY) <= PG_HALF_H && Math.abs(checkX) <= PG_HALF_W);
+                if (insideWall) {
+                  triOcc[belowIdx] = 1;
+                  triColor[belowIdx] = triColor[idx];
+                  triOcc[idx] = 0;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      let audioCtx = null;
+      let soundEnabled = false;
+      let noiseGain = null;
+      let lastToolSoundAt = 0;
+
+      function initAudio() {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          audioCtx = new AC();
+          const bufSize = audioCtx.sampleRate * 2;
+          const noiseBuf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+          const data = noiseBuf.getChannelData(0);
+          for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
+          const src = audioCtx.createBufferSource();
+          src.buffer = noiseBuf;
+          src.loop = true;
+          const filter = audioCtx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.value = 3200;
+          filter.Q.value = 1.4;
+          noiseGain = audioCtx.createGain();
+          noiseGain.gain.value = 0;
+          src.connect(filter);
+          filter.connect(noiseGain);
+          noiseGain.connect(audioCtx.destination);
+          src.start();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+      }
+
+      function ensureAudioReady() {
+        initAudio();
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+      }
+
+      function playHeavyThud(intensity) {
+        if (!soundEnabled || !audioCtx) return;
+        ensureAudioReady();
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(110, now);
+        osc.frequency.exponentialRampToValueAtTime(34, now + 0.18);
+        g.gain.setValueAtTime(Math.min(0.42, 0.18 * (intensity || 1)), now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        osc.connect(g);
+        g.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.24);
+      }
+
+      function playModeInteractionSound(freqBase, vol) {
+        if (!soundEnabled || simMode === 'muda') return;
+        ensureAudioReady();
+        if (!audioCtx) return;
+        const nowMs = performance.now();
+        if (nowMs - lastToolSoundAt < 55) return;
+        lastToolSoundAt = nowMs;
+        try {
+          const now = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = simMode === 'snow' ? 'triangle' : 'sine';
+          const f = (freqBase || 520) + (Math.random() - 0.5) * 140;
+          osc.frequency.setValueAtTime(Math.max(120, f), now);
+          osc.frequency.exponentialRampToValueAtTime(Math.max(90, f * 0.65), now + 0.06);
+          const v = Math.min(0.18, Math.max(0.02, vol || 0.06));
+          gain.gain.setValueAtTime(v, now);
+          gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.065);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + 0.07);
+        } catch (_) {}
+      }
+
+      function updateSandSound(flowRate) {
+        if (!audioCtx || !noiseGain) return;
+        if (!soundEnabled || simMode !== 'hourglass') {
+          noiseGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+          return;
+        }
+        const targetGain = Math.min(0.18, (flowRate / 900) * 0.14);
+        noiseGain.gain.setTargetAtTime(targetGain, audioCtx.currentTime, 0.06);
+      }
+
+      function formatDurationClock(sec) {
+        const s = Math.max(0, Math.ceil(sec));
+        const m = Math.floor(s / 60);
+        const rem = s % 60;
+        return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+      }
+
+      function syncHourglassDurationUI() {
+        const lbl = document.getElementById('label-duration');
+        const slider = document.getElementById('slider-duration');
+        const statTimer = document.getElementById('stat-timer');
+        const statStyle = document.getElementById('stat-hg-style');
+        if (statStyle) {
+          statStyle.textContent = hourglassStyle === 'practical' ? '実用' : 'お遊び';
+        }
+        document.querySelectorAll('.hgstyle-btn').forEach((btn) => {
+          const st = btn.dataset.hgstyle;
+          btn.className = (st === hourglassStyle)
+            ? 'hgstyle-btn px-2.5 py-1 rounded-full border border-amber-500/60 bg-amber-500/20 text-[11px] font-semibold text-amber-200 cursor-pointer'
+            : 'hgstyle-btn px-2.5 py-1 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer';
+        });
+        if (lbl) lbl.textContent = `${hourglassDurationSec} 秒`;
+        if (slider && parseInt(slider.value, 10) !== hourglassDurationSec) {
+          slider.value = String(hourglassDurationSec);
+        }
+        if (statTimer) {
+          statTimer.textContent = formatDurationClock(Math.max(0, hourglassDurationSec - hourglassElapsedSec));
+        }
+        document.querySelectorAll('.dur-btn').forEach((btn) => {
+          const sec = parseInt(btn.dataset.sec, 10);
+          btn.className = (sec === hourglassDurationSec)
+            ? 'dur-btn py-1 rounded-full border border-amber-500/60 bg-amber-500/20 text-[11px] font-semibold text-amber-200 cursor-pointer'
+            : 'dur-btn py-1 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer';
+        });
+      }
+
+      function applyHourglassTimePace() {
+        if (simMode !== 'hourglass' || activeGrainCount <= 0) return;
+        const duration = Math.max(5, hourglassDurationSec);
+        const remainingSec = Math.max(0, duration - hourglassElapsedSec);
+        const progress = Math.max(0, Math.min(1, hourglassElapsedSec / duration));
+        const upSign = Math.cos(theta) >= 0 ? 1 : -1;
+        const neckBand = Math.max(16, neckHalfW * 2.0 + 10);
+        const targetFlowPerSec = hourglassTotalPourable / duration;
+        const maxPassThisStep = remainingSec <= 0.05
+          ? 240
+          : Math.max(0.15, (targetFlowPerSec / 60) * 1.15);
+        const maxNeckSpeed = remainingSec <= 0.05
+          ? 2.8
+          : Math.max(0.12, Math.min(1.8, (targetFlowPerSec / Math.max(6, neckHalfW * 16)) * 0.75));
+
+        let passedCount = 0;
+        const desiredPassed = Math.min(hourglassTotalPourable, Math.floor(progress * hourglassTotalPourable));
+        let currentLower = 0;
+
+        for (let i = 0; i < activeGrainCount; i++) {
+          if (pState[i] !== 0) continue;
+          const y = py[i];
+          const signedY = y * upSign;
+          if (signedY > neckBand * 0.5) {
+            currentLower++;
+            continue;
+          }
+          if (Math.abs(y) <= neckBand) {
+            const ahead = currentLower - desiredPassed;
+            if (remainingSec > 0.05 && (ahead > targetFlowPerSec * 0.25 || passedCount >= maxPassThisStep)) {
+              if (vy[i] * upSign > 0) vy[i] *= 0.25;
+            } else {
+              const sVy = Math.min(maxNeckSpeed, Math.max(0.05, vy[i] * upSign));
+              vy[i] = sVy * upSign;
+              passedCount++;
+            }
+            const spreadDir = ((i & 1) === 0 ? 1 : -1);
+            const maxX = Math.max(0.2, neckHalfW - grainRadius * 0.6);
+            if (Math.abs(px[i]) > maxX) {
+              px[i] = Math.sign(px[i]) * maxX;
+            } else {
+              vx[i] += spreadDir * 0.015;
+            }
+            vx[i] *= 0.88;
+          }
+        }
+      }
+
+      function resolveGrainRadius() {
+        if (customGrainSize !== null) return customGrainSize;
+        if (grainCount <= 5000) return 1.8;
+        if (grainCount <= 15000) return 1.2;
+        if (grainCount <= 35000) return 0.8;
+        return 0.6;
+      }
+
+      function updateCountUI() {
+        const cnt = simMode === 'hourglass' ? grainCount : activeGrainCount;
+        const statTotal = document.getElementById('stat-total');
+        const labelCount = document.getElementById('label-count');
+        if (statTotal) statTotal.textContent = `${cnt.toLocaleString()}粒`;
+        if (labelCount) {
+          labelCount.textContent = simMode === 'hourglass'
+            ? `${grainCount.toLocaleString()} 粒`
+            : `${activeGrainCount.toLocaleString()} 粒 (無制限)`;
+        }
+      }
+
+      function initParticles() {
+        grainRadius = resolveGrainRadius();
+        document.getElementById('slider-size').value = grainRadius.toFixed(1);
+        document.getElementById('val-size').textContent = `${grainRadius.toFixed(1)} px`;
+
+        arrayCapacity = grainCount;
+        px = new Float32Array(arrayCapacity);
+        py = new Float32Array(arrayCapacity);
+        vx = new Float32Array(arrayCapacity);
+        vy = new Float32Array(arrayCapacity);
+        pColor = new Uint32Array(arrayCapacity);
+        pSide = new Int8Array(arrayCapacity);
+        pState = new Uint8Array(arrayCapacity);
+        pSleepTimer = new Uint8Array(arrayCapacity);
+        gridNext = new Int32Array(arrayCapacity);
+
+        meshGrid.fill(0);
+        triOcc.fill(0);
+        triVx.fill(0);
+        triVy.fill(0);
+        settledCount = 0;
+        lastWakeTheta = theta;
+        rebuildSpatialGrid();
+
+        const pal = MATERIALS[currentMat].palette;
+        const d = grainRadius * 2;
+        const stepX = d * 1.15;
+        const stepY = d * 1.05;
+
+        if (simMode === 'hourglass') {
+          activeGrainCount = grainCount;
+          hourglassTotalPourable = grainCount;
+          hourglassElapsedSec = 0;
+          lastHourglassTickMs = performance.now();
+          syncHourglassDurationUI();
+
+          let filled = 0;
+          if (hourglassStyle === 'practical') {
+            // 実用モード：物理演算を使わず、上部の砂を均一に並べる
+            for (let y = -20; y > -HALF_H + d * 2 && filled < grainCount; y -= stepY) {
+              const prof = getWallProfile(y);
+              const maxW = Math.max(0.5, prof.r - grainRadius * 1.6);
+              const rowOffset = ((Math.round(y / stepY) & 1) * 0.5) * stepX;
+              for (let x = -maxW + rowOffset; x <= maxW && filled < grainCount; x += stepX) {
+                px[filled] = x;
+                py[filled] = y;
+                vx[filled] = 0;
+                vy[filled] = 0;
+                const c = pal[filled % pal.length];
+                pColor[filled] = (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0];
+                filled++;
+              }
+            }
+            while (filled < grainCount) {
+              const y = -HALF_H + 16 + ((filled * 17) % Math.max(20, HALF_H - 36));
+              const prof = getWallProfile(y);
+              const maxW = Math.max(0.5, prof.r - grainRadius * 1.6);
+              px[filled] = (((filled * 37) % 200) / 100 - 1) * maxW;
+              py[filled] = y;
+              vx[filled] = 0;
+              vy[filled] = 0;
+              const c = pal[filled % pal.length];
+              pColor[filled] = (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0];
+              filled++;
+            }
+          } else {
+            for (let y = -18; y > -HALF_H + d * 2 && filled < grainCount; y -= stepY) {
+              const prof = getWallProfile(y);
+              const maxW = Math.max(0.5, prof.r - grainRadius * 1.6);
+              const rowOffset = ((Math.round(y / stepY) & 1) * 0.5) * stepX;
+              for (let x = -maxW + rowOffset; x <= maxW && filled < grainCount; x += stepX) {
+                px[filled] = x + (Math.random() - 0.5) * 0.35;
+                py[filled] = y + (Math.random() - 0.5) * 0.35;
+                vx[filled] = 0;
+                vy[filled] = 0;
+                const c = pal[Math.floor(Math.random() * pal.length)];
+                const j = Math.floor((Math.random() - 0.5) * 18);
+                pColor[filled] = (255 << 24) | (Math.max(0, Math.min(255, c[2] + j)) << 16) | (Math.max(0, Math.min(255, c[1] + j)) << 8) | Math.max(0, Math.min(255, c[0] + j));
+                filled++;
+              }
+            }
+            while (filled < grainCount) {
+              const y = -HALF_H + 16 + Math.random() * (HALF_H - 36);
+              const prof = getWallProfile(y);
+              const maxW = Math.max(0.5, prof.r - grainRadius * 1.6);
+              px[filled] = (Math.random() * 2 - 1) * maxW;
+              py[filled] = y;
+              vx[filled] = 0;
+              vy[filled] = 0;
+              const c = pal[Math.floor(Math.random() * pal.length)];
+              pColor[filled] = (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0];
+              filled++;
+            }
+          }
+        } else if (simMode === 'playground') {
+          activeGrainCount = Math.min(grainCount, 3000);
+          for (let i = 0; i < activeGrainCount; i++) {
+            px[i] = (Math.random() - 0.5) * (PG_HALF_W * 0.7);
+            py[i] = -PG_HALF_H + 20 + Math.random() * 80;
+            vx[i] = (Math.random() - 0.5) * 0.5;
+            vy[i] = 0;
+            const c = pal[Math.floor(Math.random() * pal.length)];
+            pColor[i] = (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0];
+          }
+        } else {
+          activeGrainCount = 0;
+        }
+        updateCountUI();
+      }
+
+      function ensureCapacity(needed) {
+        if (needed <= arrayCapacity) return;
+        const newCap = Math.max(needed, arrayCapacity * 2);
+        function growF32(arr) { const n = new Float32Array(newCap); n.set(arr); return n; }
+        function growU32(arr) { const n = new Uint32Array(newCap); n.set(arr); return n; }
+        function growI8(arr) { const n = new Int8Array(newCap); n.set(arr); return n; }
+        function growU8(arr) { const n = new Uint8Array(newCap); n.set(arr); return n; }
+        px = growF32(px); py = growF32(py);
+        vx = growF32(vx); vy = growF32(vy);
+        pColor = growU32(pColor);
+        pSide = growI8(pSide);
+        pState = growU8(pState);
+        pSleepTimer = growU8(pSleepTimer);
+        gridNext = new Int32Array(newCap);
+        arrayCapacity = newCap;
+      }
+
+      function applyMaterialColors() {
+        const pal = MATERIALS[currentMat].palette;
+        for (let i = 0; i < activeGrainCount; i++) {
+          const c = pal[Math.floor(Math.random() * pal.length)];
+          const j = Math.floor((Math.random() - 0.5) * 18);
+          pColor[i] = (255 << 24) | (Math.max(0, Math.min(255, c[2] + j)) << 16) | (Math.max(0, Math.min(255, c[1] + j)) << 8) | Math.max(0, Math.min(255, c[0] + j));
+        }
+      }
+
+      function drawPgBrush(grid, cx, cy, rad, val) {
+        const halfW = SIM_W * 0.5;
+        const halfH = SIM_H * 0.5;
+        const mx0 = Math.floor((cx - rad + halfW) / MESH_STEP);
+        const mx1 = Math.ceil((cx + rad + halfW) / MESH_STEP);
+        const my0 = Math.floor((cy - rad + halfH) / MESH_STEP);
+        const my1 = Math.ceil((cy + rad + halfH) / MESH_STEP);
+        const rSq = rad * rad;
+        for (let my = my0; my <= my1; my++) {
+          if (my < 1 || my >= MESH_H - 1) continue;
+          const wy = my * MESH_STEP - halfH;
+          const dy = wy - cy;
+          const row = my * MESH_W;
+          for (let mx = mx0; mx <= mx1; mx++) {
+            if (mx < 1 || mx >= MESH_W - 1) continue;
+            const wx = mx * MESH_STEP - halfW;
+            const dx = wx - cx;
+            if (dx * dx + dy * dy <= rSq) grid[row + mx] = val;
+          }
+        }
+      }
+
+      function drawPgLine(x0, y0, x1, y1, rad) {
+        const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 3));
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          drawPgBrush(pgWallGrid, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, rad, 1);
+        }
+      }
+
+      function initPlaygroundStarterWalls() {
+        pgWallGrid.fill(0);
+        const w = PG_HALF_W * 0.7;
+        drawPgLine(-w, -80, -25, -20, 6);
+        drawPgLine(w, -30, 25, 30, 6);
+        drawPgLine(-w * 0.85, 70, -30, 130, 6);
+        drawPgLine(w * 0.85, 110, 30, 170, 6);
+      }
+
+      function initSnowStarterWalls() {
+        pgWallGrid.fill(0);
+        drawPgLine(-130, 40, 0, -45, 6);
+        drawPgLine(0, -45, 130, 40, 6);
+        drawPgLine(-PG_HALF_W * 0.8, 150, -PG_HALF_W * 0.35, 150, 5);
+        drawPgLine(PG_HALF_W * 0.35, 130, PG_HALF_W * 0.8, 130, 5);
+      }
+
+      function wakeInRadius(cx, cy, rad) {
+        if (settledCount === 0) return;
+        const rSq = rad * rad;
+        drawPgBrush(meshGrid, cx, cy, rad + 4, 0);
+        const halfW = SIM_W * 0.5;
+        const halfH = SIM_H * 0.5;
+        const c0 = Math.max(0, Math.floor((cx - rad + halfW) / TRI_STEP));
+        const c1 = Math.min(TRI_W - 1, Math.ceil((cx + rad + halfW) / TRI_STEP));
+        const r0 = Math.max(0, Math.floor((cy - rad + halfH) / TRI_STEP));
+        const r1 = Math.min(TRI_H - 1, Math.ceil((cy + rad + halfH) / TRI_STEP));
+        for (let ty = r0; ty <= r1; ty++) {
+          for (let tx = c0; tx <= c1; tx++) {
+            triOcc[(ty * TRI_W + tx) * 2] = 0;
+            triOcc[(ty * TRI_W + tx) * 2 + 1] = 0;
+          }
+        }
+        for (let i = 0; i < activeGrainCount; i++) {
+          if (pState[i] === 1) {
+            const dx = px[i] - cx;
+            const dy = py[i] - cy;
+            if (dx * dx + dy * dy <= rSq) {
+              pState[i] = 0;
+              pSleepTimer[i] = 0;
+              settledCount--;
+            }
+          }
+        }
+      }
+
+      function spawnSandAt(cx, cy, rad) {
+        const pal = (simMode === 'snow') ? MATERIALS.snow.palette : MATERIALS[currentMat].palette;
+        const perTick = Math.min(55, Math.max(14, Math.floor(rad * 2.0)));
+        ensureCapacity(activeGrainCount + perTick);
+        for (let k = 0; k < perTick; k++) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = Math.sqrt(Math.random()) * rad * 0.85;
+          const sx = Math.max(-PG_HALF_W + grainRadius * 2, Math.min(PG_HALF_W - grainRadius * 2, cx + Math.cos(ang) * dist));
+          const sy = Math.max(-PG_HALF_H + grainRadius * 2, Math.min(PG_HALF_H - grainRadius * 2, cy + Math.sin(ang) * dist));
+          const mx = Math.floor((sx + SIM_W * 0.5) / MESH_STEP);
+          const my = Math.floor((sy + SIM_H * 0.5) / MESH_STEP);
+          if (mx >= 0 && mx < MESH_W && my >= 0 && my < MESH_H && pgWallGrid[my * MESH_W + mx] === 1) continue;
+
+          const idx = activeGrainCount++;
+          px[idx] = sx; py[idx] = sy;
+          vx[idx] = (Math.random() - 0.5) * 0.8;
+          vy[idx] = 0.4 + Math.random() * 0.6;
+          pState[idx] = 0; pSleepTimer[idx] = 0;
+          const c = pal[Math.floor(Math.random() * pal.length)];
+          const j = Math.floor((Math.random() - 0.5) * 18);
+          pColor[idx] = (255 << 24) | (Math.max(0, Math.min(255, c[2] + j)) << 16) | (Math.max(0, Math.min(255, c[1] + j)) << 8) | Math.max(0, Math.min(255, c[0] + j));
+        }
+      }
+
+      function spawnSnowfall() {
+        if (simMode !== 'snow' || snowRate <= 0) return;
+        ensureCapacity(activeGrainCount + snowRate);
+        const pal = MATERIALS.snow.palette;
+        for (let k = 0; k < snowRate; k++) {
+          const idx = activeGrainCount++;
+          px[idx] = (Math.random() * 2 - 1) * (PG_HALF_W - grainRadius * 3);
+          py[idx] = -PG_HALF_H + grainRadius * 2 + Math.random() * 10;
+          vx[idx] = (Math.random() - 0.5) * 0.4;
+          vy[idx] = 0.25 + Math.random() * 0.25;
+          pState[idx] = 0; pSleepTimer[idx] = 0;
+          const c = pal[Math.floor(Math.random() * pal.length)];
+          pColor[idx] = (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0];
+        }
+      }
+
+      function applyPlaygroundTool() {
+        if (!isPgPointerDown || simMode === 'hourglass' || simMode === 'muda') return;
+        if (pgTool === 'pour') {
+          spawnSandAt(pgPointerX, pgPointerY, pgBrushRadius);
+          playModeInteractionSound(simMode === 'snow' ? 760 : 580, 0.05);
+        } else if (pgTool === 'wall') {
+          drawPgBrush(pgWallGrid, pgPointerX, pgPointerY, pgBrushRadius * 0.6, 1);
+          wakeInRadius(pgPointerX, pgPointerY, pgBrushRadius * 0.8);
+          playModeInteractionSound(320, 0.06);
+        } else if (pgTool === 'erase') {
+          drawPgBrush(pgWallGrid, pgPointerX, pgPointerY, pgBrushRadius, 0);
+          wakeInRadius(pgPointerX, pgPointerY, pgBrushRadius + 8);
+          playModeInteractionSound(440, 0.05);
+        } else if (pgTool === 'hand') {
+          const r = pgBrushRadius + 4;
+          const rSq = r * r;
+          const moveX = pgPointerX - pgPrevX;
+          const moveY = pgPointerY - pgPrevY;
+          const moveLen = Math.hypot(moveX, moveY);
+          wakeInRadius(pgPointerX, pgPointerY, r);
+          for (let i = 0; i < activeGrainCount; i++) {
+            const dx = px[i] - pgPointerX;
+            const dy = py[i] - pgPointerY;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < rSq && d2 > 0.0001) {
+              const dist = Math.sqrt(d2);
+              const falloff = 1 - dist / r;
+              px[i] += moveX * 0.6 * falloff + (dx / dist) * 0.7 * falloff;
+              py[i] += moveY * 0.6 * falloff + (dy / dist) * 0.7 * falloff;
+              vx[i] += moveX * 0.25 * falloff;
+              vy[i] += moveY * 0.25 * falloff;
+            }
+          }
+          if (moveLen > 0.5) playModeInteractionSound(500, 0.05);
+          pgPrevX = pgPointerX;
+          pgPrevY = pgPointerY;
+        } else if (pgTool === 'stir') {
+          wakeInRadius(pgPointerX, pgPointerY, pgBrushRadius + 16);
+          const rSq = (pgBrushRadius + 14) * (pgBrushRadius + 14);
+          for (let i = 0; i < activeGrainCount; i++) {
+            const dx = px[i] - pgPointerX;
+            const dy = py[i] - pgPointerY;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < rSq && d2 > 0.01) {
+              const dist = Math.sqrt(d2);
+              const force = (1 - dist / (pgBrushRadius + 14)) * 2.8;
+              vx[i] += (dx / dist) * force;
+              vy[i] += (dy / dist) * force - 0.8;
+            }
+          }
+          playModeInteractionSound(660, 0.05);
+        }
+      }
+
+      function stepSnowPhysics() {
+        if (!isDragging && !planarMode) {
+          const diff = targetTheta - theta;
+          omega = omega * 0.80 + diff * 0.14;
+          theta += omega;
+        } else if (planarMode) {
+          theta = 0;
+          omega = 0;
+        }
+        if (Math.abs(theta - lastWakeTheta) > 0.04) {
+          wakeAllGrains();
+          lastWakeTheta = theta;
+        }
+
+        snowTime += 0.04;
+        const d = grainRadius * 2;
+        const baseG = 0.045 * gravityG;
+        const useMotion = gyroEnabled && (gyroSensorMode === 'motion' || gyroSensorMode === 'both');
+        const extraAx = useMotion ? gyroAccelX * 0.04 : 0;
+        const extraAy = useMotion ? gyroAccelY * 0.04 : 0;
+        const gx = baseG * Math.sin(theta) + extraAx;
+        const gy = baseG * Math.cos(theta) + extraAy;
+        const gLen = Math.hypot(gx, gy) || 1;
+        const gDirX = gx / gLen;
+        const gDirY = gy / gLen;
+
+        const halfW = SIM_W * 0.5;
+        const halfH = SIM_H * 0.5;
+        const bx = PG_HALF_W - grainRadius;
+        const by = PG_HALF_H - grainRadius;
+
+        for (let i = 0; i < activeGrainCount; i++) {
+          if (pState[i] !== 0) continue;
+          let x = px[i];
+          let y = py[i];
+
+          const swirl = Math.sin(snowTime * 1.2 + i * 0.618 + y * 0.018) * 0.028;
+          const gust = snowWind * (0.018 + 0.008 * Math.cos(snowTime * 0.6 + y * 0.01));
+          let vx_i = vx[i] * 0.94 + gx + gust + swirl;
+          let vy_i = vy[i] * 0.94 + gy + Math.cos(snowTime * 0.9 + i * 0.37) * 0.006;
+
+          const maxV = d * 0.85;
+          const spSq = vx_i * vx_i + vy_i * vy_i;
+          if (spSq > maxV * maxV) {
+            const sc = maxV / Math.sqrt(spSq);
+            vx_i *= sc; vy_i *= sc;
+          }
+
+          x += vx_i; y += vy_i;
+
+          let touchedSupport = false;
+          if (x < -bx) { x = -bx; vx_i = 0; vy_i *= 0.25; }
+          else if (x > bx) { x = bx; vx_i = 0; vy_i *= 0.25; }
+          if (y < -by) { y = -by; vy_i = 0; vx_i *= 0.3; }
+          else if (y > by) { y = by; vy_i = 0; vx_i *= 0.15; touchedSupport = true; }
+
+          const wmx = Math.floor((x + halfW) / MESH_STEP);
+          const wmy = Math.floor((y + halfH) / MESH_STEP);
+          if (wmx >= 1 && wmx < MESH_W - 1 && wmy >= 1 && wmy < MESH_H - 1 && pgWallGrid[wmy * MESH_W + wmx] === 1) {
+            x -= gDirX * (MESH_STEP * 0.9);
+            y -= gDirY * (MESH_STEP * 0.9);
+            vx_i *= 0.18; vy_i *= 0.18;
+            touchedSupport = true;
+          }
+
+          const tIdx = getTriIndex(x, y);
+          if (tIdx >= 0 && triOcc[tIdx] === 1) {
+            y -= TRI_STEP * 0.45;
+            vx_i *= 0.15; vy_i *= 0.15;
+            touchedSupport = true;
+          }
+
+          px[i] = x; py[i] = y;
+          vx[i] = vx_i; vy[i] = vy_i;
+
+          if (touchedSupport && y > -by + 20 && (vx_i * vx_i + vy_i * vy_i) < 0.09) {
+            pSleepTimer[i]++;
+            if (pSleepTimer[i] >= 4) {
+              pState[i] = 1;
+              vx[i] = 0; vy[i] = 0;
+              stampGrainToMesh(x, y, pColor[i]);
+              settledCount++;
+            }
+          } else {
+            pSleepTimer[i] = 0;
+          }
+        }
+        stepTriangleMeshPhysics(gx, gy);
+      }
+
+      function stepPracticalHourglass(dSec) {
+        if (!isDragging && !planarMode) {
+          const diff = targetTheta - theta;
+          omega = omega * 0.80 + diff * 0.14;
+          theta += omega;
+        } else if (planarMode) {
+          theta = 0;
+          omega = 0;
+        }
+
+        const duration = Math.max(5, hourglassDurationSec);
+        const upSign = Math.cos(theta) >= 0 ? 1 : -1;
+        let remainingTop = 0;
+        for (let i = 0; i < activeGrainCount; i++) {
+          if (py[i] * upSign < -8) remainingTop++;
+        }
+        if (remainingTop > 0 && hourglassElapsedSec < duration) {
+          hourglassElapsedSec = Math.min(duration, hourglassElapsedSec + dSec);
+        }
+
+        const progress = Math.max(0, Math.min(1, hourglassElapsedSec / duration));
+        const total = Math.max(1, activeGrainCount);
+        const transferredCount = Math.floor(progress * total);
+        const streamCount = (progress > 0 && progress < 1)
+          ? Math.min(total - transferredCount, Math.max(6, Math.round(neckHalfW * 2.5)))
+          : 0;
+        const streamStart = transferredCount;
+        const streamEnd = Math.min(total, transferredCount + streamCount);
+
+        // 決定論的な疑似乱数で点線の縞模様（モアレ）を防ぐ
+        const hash01 = (n) => {
+          const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
+          return x - Math.floor(x);
+        };
+
+        const topMinY = -HALF_H + 14;
+        const topMaxY = -18;
+        const botFloorY = HALF_H - 4;
+        const moundMaxHeight = Math.min(235, (HALF_H - 28) * Math.pow(progress, 0.72));
+        const moundBaseHalfW = Math.min(BULB_R - 4, 28 + moundMaxHeight * 0.96);
+
+        for (let i = 0; i < total; i++) {
+          if (i < streamStart) {
+            // 下部：底面（botFloorY）を基準に中央が高く両端へ広がる砂山を底から積み上げる
+            const r1 = hash01(i * 3 + 1);
+            const r2 = hash01(i * 3 + 2);
+            const sign = (i & 1) === 0 ? 1 : -1;
+            const u = Math.pow(r1, 0.72);
+            const xLocal = sign * u * moundBaseHalfW;
+            const moundTopY = botFloorY - moundMaxHeight * Math.max(0, 1 - u * 0.94);
+            // r2 = 0 で底面（botFloorY）、r2 = 1 で砂山表面（moundTopY）へ積み上げる
+            const yLocal = botFloorY - Math.pow(r2, 0.65) * Math.max(0, botFloorY - moundTopY);
+            const prof = getWallProfile(yLocal);
+            const safeMaxX = Math.max(0.5, prof.r - 2);
+            px[i] = Math.max(-safeMaxX, Math.min(safeMaxX, xLocal));
+            py[i] = yLocal * upSign;
+          } else if (i < streamEnd) {
+            // くびれから下部砂山の頂点へつながる細い流れ
+            const sFrac = (i - streamStart) / Math.max(1, streamCount);
+            const yStart = -14;
+            const yEnd = Math.max(12, botFloorY - moundMaxHeight);
+            const yLocal = yStart + sFrac * (yEnd - yStart);
+            const spread = Math.max(0.4, neckHalfW * 0.35) * (0.35 + hash01(i * 5 + 3) * 0.85);
+            const xLocal = (hash01(i * 7 + 4) - 0.5) * 2 * spread;
+            px[i] = xLocal;
+            py[i] = yLocal * upSign;
+          } else {
+            // 上部：くびれ直前（topMaxY）から詰まり、上部表面（currentSurfaceY）が下がっていくように配置
+            const remIdx = i - streamEnd;
+            const remTotal = Math.max(1, total - streamEnd);
+            const remRatio = Math.max(0, Math.min(1, remTotal / total));
+            const currentSurfaceY = topMaxY - remRatio * Math.max(12, topMaxY - topMinY);
+            const vFrac = hash01(remIdx * 11 + 5);
+            const yLocal = topMaxY - Math.pow(vFrac, 0.72) * Math.max(4, topMaxY - currentSurfaceY);
+            const prof = getWallProfile(yLocal);
+            const maxW = Math.max(0.8, prof.r - 2);
+            const uX = Math.pow(hash01(remIdx * 13 + 6), 0.85);
+            const xLocal = ((remIdx & 1) === 0 ? 1 : -1) * uX * maxW;
+            px[i] = xLocal;
+            py[i] = yLocal * upSign;
+          }
+          vx[i] = 0;
+          vy[i] = 0;
+        }
+        settledCount = transferredCount;
+        syncHourglassDurationUI();
+      }
+
+      function stepPhysics() {
+        if (simMode === 'snow') {
+          stepSnowPhysics();
+          return;
+        }
+        if (simMode === 'hourglass' && hourglassStyle === 'practical') {
+          return;
+        }
+
+        const mat = MATERIALS[currentMat];
+        const friction = mat.friction;
+        const restitution = mat.restitution;
+        const d = grainRadius * 2;
+        const dSq = d * d;
+
+        if (!isDragging && !planarMode) {
+          const diff = targetTheta - theta;
+          omega = omega * 0.80 + diff * 0.14;
+          theta += omega;
+        } else if (planarMode) {
+          theta = 0;
+          omega = 0;
+        }
+
+        const baseG = 0.24 * gravityG / substeps;
+        const useMotion = gyroEnabled && (gyroSensorMode === 'motion' || gyroSensorMode === 'both');
+        const extraAx = useMotion ? (gyroAccelX * 0.14) / substeps : 0;
+        const extraAy = useMotion ? (gyroAccelY * 0.14) / substeps : 0;
+        const gx = planarMode ? extraAx : (baseG * Math.sin(theta) + extraAx);
+        const gy = planarMode ? extraAy : (baseG * Math.cos(theta) + extraAy);
+
+        if (Math.abs(theta - lastWakeTheta) > 0.025) {
+          wakeAllGrains();
+          lastWakeTheta = theta;
+        }
+
+        const halfW = SIM_W * 0.5;
+        const halfH = SIM_H * 0.5;
+        const invCell = 1 / cellSize;
+        const gLen = Math.hypot(gx, gy) || 1;
+        const gDirX = gx / gLen;
+        const gDirY = gy / gLen;
+        const upSign = Math.cos(theta) >= 0 ? 1 : -1;
+
+        for (let sub = 0; sub < substeps; sub++) {
+          for (let i = 0; i < activeGrainCount; i++) {
+            if (pState[i] !== 0) continue;
+            let x = px[i];
+            let y = py[i];
+            let vx_i = vx[i] * 0.996 + gx;
+            let vy_i = vy[i] * 0.996 + gy;
+
+            const maxV = d * 1.4;
+            const speedSq = vx_i * vx_i + vy_i * vy_i;
+            if (speedSq > maxV * maxV) {
+              const s = maxV / Math.sqrt(speedSq);
+              vx_i *= s; vy_i *= s;
+            }
+
+            x += vx_i; y += vy_i;
+
+            if (simMode === 'hourglass') {
+              const capY = HALF_H - grainRadius;
+              if (y < -capY) { y = -capY; if (vy_i < 0) vy_i = -vy_i * restitution; vx_i *= (1 - friction * 0.5); }
+              else if (y > capY) { y = capY; if (vy_i > 0) vy_i = -vy_i * restitution; vx_i *= (1 - friction * 0.5); }
+
+              const prof = getWallProfile(y);
+              const wallX = Math.max(0.2, prof.r - grainRadius);
+              if (x > wallX) {
+                x = wallX;
+                if (vx_i > 0) vx_i = -vx_i * restitution;
+                vy_i *= (1 - friction * 0.35);
+              } else if (x < -wallX) {
+                x = -wallX;
+                if (vx_i < 0) vx_i = -vx_i * restitution;
+                vy_i *= (1 - friction * 0.35);
+              }
+            } else {
+              const bx = PG_HALF_W - grainRadius;
+              const by = PG_HALF_H - grainRadius;
+              if (x < -bx) { x = -bx; if (vx_i < 0) vx_i = -vx_i * restitution; vy_i *= (1 - friction * 0.4); }
+              else if (x > bx) { x = bx; if (vx_i > 0) vx_i = -vx_i * restitution; vy_i *= (1 - friction * 0.4); }
+              if (y < -by) { y = -by; if (vy_i < 0) vy_i = -vy_i * restitution; vx_i *= (1 - friction * 0.4); }
+              else if (y > by) { y = by; if (vy_i > 0) vy_i = -vy_i * restitution; vx_i *= (1 - friction * 0.4); }
+
+              const wmx = Math.floor((x + halfW) / MESH_STEP);
+              const wmy = Math.floor((y + halfH) / MESH_STEP);
+              if (wmx >= 1 && wmx < MESH_W - 1 && wmy >= 1 && wmy < MESH_H - 1 && pgWallGrid[wmy * MESH_W + wmx] === 1) {
+                x -= gDirX * (MESH_STEP * 1.1);
+                y -= gDirY * (MESH_STEP * 1.1);
+                vx_i *= 0.35; vy_i *= 0.35;
+              }
+            }
+
+            const tIdx = getTriIndex(x, y);
+            if (tIdx >= 0 && triOcc[tIdx] === 1) {
+              y -= TRI_STEP * 0.45;
+              vx_i *= 0.4; vy_i *= 0.25;
+            }
+
+            px[i] = x; py[i] = y;
+            vx[i] = vx_i; vy[i] = vy_i;
+          }
+
+          if (simMode === 'hourglass') {
+            applyHourglassTimePace();
+          }
+
+          if (clusterMode) {
+            clCount.fill(0); clVx.fill(0); clVy.fill(0);
+            const invCl = 1 / CL_STEP;
+            for (let i = 0; i < activeGrainCount; i++) {
+              if (pState[i] !== 0) continue;
+              let cx = Math.floor((px[i] + halfW) * invCl) + 1;
+              let cy = Math.floor((py[i] + halfH) * invCl) + 1;
+              if (cx < 1) cx = 1; else if (cx >= CL_W - 1) cx = CL_W - 2;
+              if (cy < 1) cy = 1; else if (cy >= CL_H - 1) cy = CL_H - 2;
+              const cell = cy * CL_W + cx;
+              clCount[cell]++; clVx[cell] += vx[i]; clVy[cell] += vy[i];
+            }
+            const maxTargetDensity = Math.max(2, (CL_STEP * CL_STEP) / (d * d * 0.95));
+            const pressureK = 0.085;
+            const viscBlend = friction * 0.22;
+            for (let i = 0; i < activeGrainCount; i++) {
+              if (pState[i] !== 0) continue;
+              let cx = Math.floor((px[i] + halfW) * invCl) + 1;
+              let cy = Math.floor((py[i] + halfH) * invCl) + 1;
+              if (cx < 1) cx = 1; else if (cx >= CL_W - 1) cx = CL_W - 2;
+              if (cy < 1) cy = 1; else if (cy >= CL_H - 1) cy = CL_H - 2;
+              const cell = cy * CL_W + cx;
+              const cnt = clCount[cell];
+              const gx_d = Math.max(-6, Math.min(6, clCount[cell + 1] - clCount[cell - 1]));
+              const gy_d = Math.max(-6, Math.min(6, clCount[cell + CL_W] - clCount[cell - CL_W]));
+              const over = cnt > maxTargetDensity ? Math.min(0.25, (cnt - maxTargetDensity) * 0.025) : 0;
+              vx[i] -= gx_d * (pressureK + over);
+              vy[i] -= gy_d * (pressureK + over);
+              px[i] -= gx_d * 0.09;
+              py[i] -= gy_d * 0.09;
+              if (cnt > 1) {
+                vx[i] += (clVx[cell] / cnt - vx[i]) * viscBlend;
+                vy[i] += (clVy[cell] / cnt - vy[i]) * viscBlend;
+              }
+            }
+          } else {
+            gridHead.fill(-1);
+            for (let i = 0; i < activeGrainCount; i++) {
+              if (pState[i] !== 0) continue;
+              let cx = Math.floor((px[i] + halfW) * invCell) + 1;
+              let cy = Math.floor((py[i] + halfH) * invCell) + 1;
+              if (cx < 1) cx = 1; else if (cx >= gridCols - 1) cx = gridCols - 2;
+              if (cy < 1) cy = 1; else if (cy >= gridRows - 1) cy = gridRows - 2;
+              const cell = cy * gridCols + cx;
+              gridNext[i] = gridHead[cell];
+              gridHead[cell] = i;
+            }
+
+            const fricFactor = friction * 0.35;
+            const solverIters = strictMode ? 3 : 2;
+            const sepFactor = 0.5;
+            const maxCellChecks = strictMode ? 1000000 : 18;
+
+            for (let iter = 0; iter < solverIters; iter++) {
+              const doVelocity = (iter === 0);
+              for (let i = 0; i < activeGrainCount; i++) {
+                if (pState[i] !== 0) continue;
+                let cx = Math.floor((px[i] + halfW) * invCell) + 1;
+                let cy = Math.floor((py[i] + halfH) * invCell) + 1;
+                if (cx < 1) cx = 1; else if (cx >= gridCols - 1) cx = gridCols - 2;
+                if (cy < 1) cy = 1; else if (cy >= gridRows - 1) cy = gridRows - 2;
+
+                for (let dy = -1; dy <= 1; dy++) {
+                  const rowOff = (cy + dy) * gridCols;
+                  for (let dx = -1; dx <= 1; dx++) {
+                    let j = gridHead[rowOff + cx + dx];
+                    let cellChecks = 0;
+                    while (j !== -1 && cellChecks < maxCellChecks) {
+                      cellChecks++;
+                      if (j > i) {
+                        const rx = px[j] - px[i];
+                        const ry = py[j] - py[i];
+                        const distSq = rx * rx + ry * ry;
+                        if (distSq < dSq) {
+                          let dist, nx, ny;
+                          if (distSq > 0.00001) { dist = Math.sqrt(distSq); nx = rx / dist; ny = ry / dist; }
+                          else { dist = 0; const ang = ((i * 2654435761) & 1023) * 0.006135923; nx = Math.cos(ang); ny = Math.sin(ang); }
+                          const overlap = (d - dist) * sepFactor;
+                          px[i] -= nx * overlap; py[i] -= ny * overlap;
+                          px[j] += nx * overlap; py[j] += ny * overlap;
+
+                          if (doVelocity) {
+                            const rvx = vx[j] - vx[i];
+                            const rvy = vy[j] - vy[i];
+                            const vn = rvx * nx + rvy * ny;
+                            if (vn < 0) {
+                              const impN = -(1 + restitution) * vn * 0.5;
+                              const tx = -ny, ty = nx;
+                              const impT = -(rvx * tx + rvy * ty) * fricFactor * 0.5;
+                              const fx = impN * nx + impT * tx;
+                              const fy = impN * ny + impT * ty;
+                              vx[i] -= fx; vy[i] -= fy;
+                              vx[j] += fx; vy[j] += fy;
+                            }
+                          }
+                        }
+                      }
+                      j = gridNext[j];
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          const capYPost = (simMode === 'hourglass' ? HALF_H : PG_HALF_H) - grainRadius;
+          for (let i = 0; i < activeGrainCount; i++) {
+            if (pState[i] !== 0) continue;
+            if (py[i] < -capYPost) py[i] = -capYPost;
+            else if (py[i] > capYPost) py[i] = capYPost;
+
+            if (simMode === 'hourglass') {
+              const prof = getWallProfile(py[i]);
+              const wallX = Math.max(0.2, prof.r - grainRadius);
+              if (px[i] > wallX) px[i] = wallX;
+              else if (px[i] < -wallX) px[i] = -wallX;
+            } else {
+              const bx = PG_HALF_W - grainRadius;
+              if (px[i] > bx) px[i] = bx;
+              else if (px[i] < -bx) px[i] = -bx;
+            }
+
+            const canSettleZone = (simMode === 'hourglass') ? (py[i] * upSign > 16) : true;
+            if (sub === substeps - 1 && canSettleZone) {
+              const spSq = vx[i] * vx[i] + vy[i] * vy[i];
+              if (spSq < 0.025) {
+                const nearBottom = simMode === 'hourglass'
+                  ? (Math.abs(py[i]) > HALF_H - grainRadius * 3.5)
+                  : (Math.abs(py[i]) > PG_HALF_H - grainRadius * 3.5 || Math.abs(px[i]) > PG_HALF_W - grainRadius * 3.5);
+                const tBelow = getTriIndex(px[i] + gDirX * (TRI_STEP * 0.7), py[i] + gDirY * (TRI_STEP * 0.7));
+                const onMesh = (tBelow >= 0 && triOcc[tBelow] === 1);
+                if (nearBottom || onMesh) {
+                  pSleepTimer[i]++;
+                  if (pSleepTimer[i] >= 12) {
+                    pState[i] = 1; vx[i] = 0; vy[i] = 0;
+                    stampGrainToMesh(px[i], py[i], pColor[i]);
+                    settledCount++;
+                  }
+                } else { pSleepTimer[i] = 0; }
+              } else { pSleepTimer[i] = 0; }
+            }
+          }
+        }
+        stepTriangleMeshPhysics(gx, gy);
+      }
+
+      const MUDA = {
+        count: 3000,
+        drawLines: true,
+        size: 2,
+        minWidth: 0.5,
+        maxWidth: 5.5,
+        maxDist: 400,
+        drag: 0.99,
+        force: 1.8,
+        swirl: 0.15,
+        collision: false,
+        audio: false,
+        glow: 0
+      };
+      let mudaP = [];
+      let mudaE = [];
+      let mudaW = 0;
+      let mudaH = 0;
+      let mudaPtr = { x: -999, y: -999 };
+      let mudaDown = false;
+      let mudaShift = false;
+      let mudaCtrl = false;
+      let mudaSpace = false;
+      let mudaLastTime = 0;
+      let mudaFrames = 0;
+      let mudaRecolorTheme = null;
+      let mudaSoundHistory = [];
+      let mudaLastSound = 0;
+      let mudaDebugOn = false;
+
+      function mudaRgbToHsv(r, g, b) {
+        r /= 255; g /= 255; b /= 255;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        const d = max - min;
+        const s = max === 0 ? 0 : d / max;
+        let h;
+        if (max === min) {
+          h = 0;
+        } else {
+          if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+          else if (max === g) h = (b - r) / d + 2;
+          else h = (r - g) / d + 4;
+          h /= 6;
+        }
+        return { h: h * 360, s: s * 100, v: max * 100 };
+      }
+
+      function mudaHsvNow() {
+        return isLightTheme ? mudaRgbToHsv(136, 136, 250) : mudaRgbToHsv(250, 136, 136);
+      }
+
+      function mudaApplyColor(p, hsv) {
+        p.baseH = (hsv.h + (Math.random() * 20 - 10) + 360) % 360;
+        p.baseS = Math.min(100, Math.max(0, hsv.s + (Math.random() * 20 - 10)));
+        p.baseV = Math.min(100, Math.max(0, hsv.v + (Math.random() * 10 - 5)));
+      }
+
+      function mudaInit() {
+        const rect = canvasWrap.getBoundingClientRect();
+        mudaW = rect.width;
+        mudaH = rect.height;
+        const hsv = mudaHsvNow();
+        mudaRecolorTheme = isLightTheme;
+        mudaP = [];
+        for (let i = 0; i < MUDA.count; i++) {
+          const p = {
+            x: Math.random() * mudaW,
+            y: Math.random() * mudaH,
+            vx: (Math.random() - 0.5) * 30,
+            vy: (Math.random() - 0.5) * 30
+          };
+          mudaApplyColor(p, hsv);
+          mudaP.push(p);
+        }
+        mudaE = [];
+        for (let i = 0; i < mudaP.length - 1; i += 2) {
+          mudaE.push({ a: mudaP[i], b: mudaP[i + 1] });
+        }
+        activeGrainCount = mudaP.length;
+        updateCountUI();
+      }
+
+      function mudaPlayBounce(speed) {
+        if (!MUDA.audio && !soundEnabled) return;
+        ensureAudioReady();
+        if (!audioCtx) return;
+        const now = performance.now();
+        if (now - mudaLastSound < 20) return;
+        while (mudaSoundHistory.length > 0 && mudaSoundHistory[0] <= now - 1000) {
+          mudaSoundHistory.shift();
+        }
+        if (mudaSoundHistory.length >= 1500) return;
+        try {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(800 + Math.random() * 600, audioCtx.currentTime);
+          const vol = Math.min(0.28, Math.max(0.04, speed / 1400));
+          gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.08);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start();
+          osc.stop(audioCtx.currentTime + 0.08);
+          mudaSoundHistory.push(now);
+          mudaLastSound = now;
+        } catch (_) {}
+      }
+
+      function mudaFrame(now) {
+        const t = now || performance.now();
+        if (!mudaLastTime) mudaLastTime = t;
+        const dt = Math.min((t - mudaLastTime) / 1000, 0.064);
+        mudaLastTime = t;
+        mudaFrames++;
+
+        if (mudaFrames % 60 === 0 || mudaRecolorTheme !== isLightTheme) {
+          const hsv = mudaHsvNow();
+          for (let i = 0; i < mudaP.length; i++) mudaApplyColor(mudaP[i], hsv);
+          mudaRecolorTheme = isLightTheme;
+        }
+
+        const r = Math.min(devicePixelRatio || 1, 2);
+        ctx.setTransform(r, 0, 0, r, 0, 0);
+        ctx.clearRect(0, 0, mudaW, mudaH);
+
+        const drag = Math.pow(mudaSpace ? 0.9 : MUDA.drag, dt * 60);
+        const strong = mudaCtrl || mudaSpace;
+        const forceBase = strong ? MUDA.force * 4 : MUDA.force;
+        const currentForce = (mudaShift ? -forceBase : forceBase) * dt;
+        const pLen = mudaP.length;
+        const baseR = MUDA.size;
+
+        ctx.shadowBlur = MUDA.glow;
+        let totalSpeed = 0;
+
+        for (let i = 0; i < pLen; i++) {
+          const p = mudaP[i];
+          const dx = mudaPtr.x - p.x, dy = mudaPtr.y - p.y;
+          if (mudaDown && Math.abs(dx) < 180 && Math.abs(dy) < 180) {
+            const d = Math.hypot(dx, dy);
+            if (d < 180 && d > 0) {
+              p.vx += (dx / d) * currentForce * 100;
+              p.vy += (dy / d) * currentForce * 100;
+              p.vx += (-dy / d) * currentForce * MUDA.swirl * 100;
+              p.vy += (dx / d) * currentForce * MUDA.swirl * 100;
+            }
+          }
+
+          p.vx *= drag;
+          p.vy *= drag;
+          p.x += p.vx * dt * 60;
+          p.y += p.vy * dt * 60;
+
+          let hit = false;
+          const curSpeed = Math.hypot(p.vx, p.vy) * 60;
+          if (p.x < 0) { p.x = 0; p.vx *= -1; hit = true; }
+          if (p.x > mudaW) { p.x = mudaW; p.vx *= -1; hit = true; }
+          if (p.y < 0) { p.y = 0; p.vy *= -1; hit = true; }
+          if (p.y > mudaH) { p.y = mudaH; p.vy *= -1; hit = true; }
+          if (hit && curSpeed > 30) mudaPlayBounce(curSpeed);
+          totalSpeed += curSpeed;
+
+          const currentH = (p.baseH + curSpeed / 16) % 360;
+          const currentS = Math.min(100, p.baseS + curSpeed / 64);
+          const currentV = Math.min(100, p.baseV + curSpeed / 128);
+          const currentR = Math.max(0.1, baseR + curSpeed / 512);
+          const l = ((200 - currentS) * currentV) / 100;
+          const hslS = l === 0 || l === 200 ? 0 : (currentS * currentV) / (l <= 100 ? l : 200 - l);
+          const hslL = Math.min(100, l / 2 + (isLightTheme ? 0 : 10));
+
+          const colorStr = `hsl(${currentH}, ${hslS}%, ${hslL}%)`;
+          ctx.fillStyle = colorStr;
+          ctx.shadowColor = colorStr;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, currentR, 0, 6.283);
+          ctx.fill();
+        }
+
+        if (MUDA.drawLines) {
+          const maxDist = MUDA.maxDist;
+          const minW = MUDA.minWidth;
+          const maxW = MUDA.maxWidth;
+          const widthRange = maxW - minW;
+          for (let i = 0; i < mudaE.length; i++) {
+            const e = mudaE[i];
+            const ldx = e.a.x - e.b.x, ldy = e.a.y - e.b.y;
+            const distSq = ldx * ldx + ldy * ldy;
+            if (distSq < maxDist * maxDist) {
+              const d = Math.sqrt(distSq);
+              const ratio = 1 - d / maxDist;
+              const hue = (1 - ratio) * 240;
+              ctx.strokeStyle = `hsla(${hue}, 90%, 62%, ${ratio * (isLightTheme ? 0.6 : 0.95)})`;
+              ctx.shadowColor = `hsl(${hue}, 80%, 60%)`;
+              ctx.shadowBlur = MUDA.glow;
+              ctx.lineWidth = minW + ratio * widthRange;
+              ctx.beginPath();
+              ctx.moveTo(e.a.x, e.a.y);
+              ctx.lineTo(e.b.x, e.b.y);
+              ctx.stroke();
+            }
+          }
+        }
+        ctx.shadowBlur = 0;
+
+        if (mudaDebugOn) {
+          document.getElementById('m-dbg-fps').textContent = document.getElementById('stat-fps').textContent;
+          document.getElementById('m-dbg-count').textContent = pLen;
+          document.getElementById('m-dbg-speed').textContent = (pLen > 0 ? totalSpeed / pLen : 0).toFixed(1);
+        }
+      }
+
+      const mudaPanel = document.getElementById('muda-panel');
+      const mudaHero = document.getElementById('muda-hero');
+      const mudaTitle = document.getElementById('m-h');
+      const mudaHold = document.getElementById('muda-hold');
+      const mudaDebugEl = document.getElementById('muda-debug');
+
+      function resetMudaTransientState(clearParticles) {
+        mudaDown = false; mudaShift = false; mudaCtrl = false; mudaSpace = false;
+        mudaPtr.x = -999; mudaPtr.y = -999;
+        if (clearParticles) { mudaP = []; mudaE = []; }
+        document.querySelectorAll('.m-circle.m-active').forEach((btn) => btn.classList.remove('m-active'));
+      }
+
+      function mudaSetUI(on, clearParticlesOnHide) {
+        const showMuda = (simMode === 'muda') && on;
+        mudaHero.hidden = !showMuda;
+        mudaHero.style.display = showMuda ? '' : 'none';
+        if (!showMuda) {
+          mudaPanel.hidden = true; mudaPanel.style.display = 'none';
+          mudaHold.hidden = true; mudaHold.style.display = 'none';
+          mudaDebugEl.hidden = true; mudaDebugEl.style.display = 'none';
+          resetMudaTransientState(Boolean(clearParticlesOnHide));
+          return;
+        }
+        mudaPanel.style.display = ''; mudaPanel.hidden = false;
+        const showHold = isMobileMode();
+        mudaHold.hidden = !showHold; mudaHold.style.display = showHold ? '' : 'none';
+        mudaDebugEl.hidden = !mudaDebugOn; mudaDebugEl.style.display = mudaDebugOn ? '' : 'none';
+      }
+
+      function mudaBindHold(id, setter) {
+        const btn = document.getElementById(id);
+        const down = (e) => { ensureAudioReady(); if (e.cancelable) e.preventDefault(); setter(true); btn.classList.add('m-active'); };
+        const up = () => { setter(false); btn.classList.remove('m-active'); };
+        btn.addEventListener('pointerdown', down);
+        btn.addEventListener('pointerup', up);
+        btn.addEventListener('pointerleave', up);
+        btn.addEventListener('pointercancel', up);
+      }
+      mudaBindHold('m-hold-push', (v) => { mudaShift = v; });
+      mudaBindHold('m-hold-slow', (v) => { mudaSpace = v; });
+      mudaBindHold('m-hold-strong', (v) => { mudaCtrl = v; });
+
+      function mudaBind(id, handler) {
+        document.getElementById(id).addEventListener('input', (e) => handler(e.target));
+      }
+      mudaBind('m-count', (el) => { MUDA.count = parseInt(el.value, 10); document.getElementById('m-val-count').textContent = MUDA.count; });
+      mudaBind('m-drag', (el) => { MUDA.drag = parseFloat(el.value); document.getElementById('m-val-drag').textContent = MUDA.drag; });
+      mudaBind('m-force', (el) => { MUDA.force = parseFloat(el.value); document.getElementById('m-val-force').textContent = MUDA.force; });
+      mudaBind('m-swirl', (el) => { MUDA.swirl = parseFloat(el.value); document.getElementById('m-val-swirl').textContent = MUDA.swirl; });
+      mudaBind('m-size', (el) => { MUDA.size = parseFloat(el.value); document.getElementById('m-val-size').textContent = `${MUDA.size}px`; });
+      mudaBind('m-min-width', (el) => { MUDA.minWidth = parseFloat(el.value); document.getElementById('m-val-min-width').textContent = `${MUDA.minWidth}px`; });
+      mudaBind('m-max-width', (el) => { MUDA.maxWidth = parseFloat(el.value); document.getElementById('m-val-max-width').textContent = `${MUDA.maxWidth}px`; });
+      mudaBind('m-max-dist', (el) => { MUDA.maxDist = parseFloat(el.value); document.getElementById('m-val-max-dist').textContent = `${MUDA.maxDist}px`; });
+      mudaBind('m-glow', (el) => { MUDA.glow = parseFloat(el.value); document.getElementById('m-val-glow').textContent = `${MUDA.glow}px`; });
+
+      document.getElementById('m-collision').addEventListener('change', (e) => { MUDA.collision = e.target.checked; });
+      document.getElementById('m-audio').addEventListener('change', (e) => {
+        MUDA.audio = e.target.checked;
+        if (MUDA.audio) { soundEnabled = true; document.getElementById('sound-label').textContent = '音ON'; ensureAudioReady(); }
+      });
+      document.getElementById('m-draw-lines').addEventListener('change', (e) => { MUDA.drawLines = e.target.checked; });
+      document.getElementById('m-respawn').addEventListener('click', () => mudaInit());
+      document.getElementById('m-close').addEventListener('click', () => { mudaPanel.hidden = true; mudaPanel.style.display = 'none'; });
+
+      window.addEventListener('pointermove', (e) => {
+        if (simMode !== 'muda') return;
+        mudaPtr.x = e.clientX; mudaPtr.y = e.clientY;
+        const nx = e.clientX / (mudaW || 1) - 0.5;
+        const ny = e.clientY / (mudaH || 1) - 0.5;
+        mudaTitle.style.setProperty('--mx', nx * 2);
+        mudaTitle.style.setProperty('--my', ny * 2);
+        mudaTitle.style.setProperty('--rx', `${nx * 14}deg`);
+        mudaTitle.style.setProperty('--ry', `${-ny * 14}deg`);
+      });
+
+      window.addEventListener('pointerdown', (e) => {
+        if (simMode !== 'muda') return;
+        ensureAudioReady();
+        mudaPtr.x = e.clientX; mudaPtr.y = e.clientY;
+        if (e.target.closest && e.target.closest('#muda-panel, #muda-hold, #top-header, #toolbox-footer, #settings-panel')) return;
+        mudaDown = true;
+      });
+      window.addEventListener('pointerup', () => { mudaDown = false; });
+
+      function render() {
+        buf32.fill(0);
+        const halfW = SIM_W * 0.5;
+        const halfH = SIM_H * 0.5;
+        const splatR = Math.max(1, Math.round(grainRadius * 1.15));
+
+        for (let i = 0; i < activeGrainCount; i++) {
+          const sx = (px[i] + halfW) | 0;
+          const sy = (py[i] + halfH) | 0;
+          const col = pColor[i];
+          if (sx >= splatR + 1 && sx < SIM_W - splatR - 2 && sy >= splatR + 1 && sy < SIM_H - splatR - 2) {
+            for (let dy = -splatR; dy <= splatR; dy++) {
+              const row = (sy + dy) * SIM_W;
+              for (let dx = -splatR; dx <= splatR; dx++) {
+                if (dx * dx + dy * dy <= splatR * splatR + 1) buf32[row + sx + dx] = col;
+              }
+            }
+          }
+        }
+        offCtx.putImageData(imgData, 0, 0);
+
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        const scale = simMode === 'hourglass'
+          ? Math.min(w / SIM_W, h / SIM_H) * 0.84
+          : Math.min(w / SIM_W, h / SIM_H);
+
+        ctx.save();
+        ctx.translate(w * 0.5, h * 0.5);
+        ctx.scale(scale, scale);
+        ctx.rotate((planarMode && simMode !== 'snow') ? 0 : theta);
+
+        if (simMode === 'hourglass') {
+          ctx.beginPath();
+          for (let y = -HALF_H; y <= HALF_H; y += 4) {
+            const p = getWallProfile(y);
+            if (y === -HALF_H) ctx.moveTo(p.r, y); else ctx.lineTo(p.r, y);
+          }
+          for (let y = HALF_H; y >= -HALF_H; y -= 4) {
+            ctx.lineTo(-getWallProfile(y).r, y);
+          }
+          ctx.closePath();
+          const bgGrad = ctx.createLinearGradient(-BULB_R, 0, BULB_R, 0);
+          bgGrad.addColorStop(0, isLightTheme ? 'rgba(226, 232, 240, 0.55)' : 'rgba(30, 41, 59, 0.42)');
+          bgGrad.addColorStop(0.5, isLightTheme ? 'rgba(241, 245, 249, 0.35)' : 'rgba(15, 23, 42, 0.25)');
+          bgGrad.addColorStop(1, isLightTheme ? 'rgba(148, 163, 184, 0.45)' : 'rgba(148, 163, 184, 0.32)');
+          ctx.fillStyle = bgGrad;
+          ctx.fill();
+        } else if (simMode === 'snow') {
+          const sky = ctx.createLinearGradient(0, -PG_HALF_H, 0, PG_HALF_H);
+          if (isLightTheme) { sky.addColorStop(0, '#93c5fd'); sky.addColorStop(1, '#dbeafe'); }
+          else { sky.addColorStop(0, 'rgba(15, 23, 42, 0.85)'); sky.addColorStop(1, 'rgba(30, 58, 138, 0.45)'); }
+          ctx.fillStyle = sky;
+          ctx.fillRect(-PG_HALF_W, -PG_HALF_H, PG_HALF_W * 2, PG_HALF_H * 2);
+        } else {
+          ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.5)';
+          ctx.fillRect(-PG_HALF_W, -PG_HALF_H, PG_HALF_W * 2, PG_HALF_H * 2);
+        }
+
+        ctx.drawImage(offCanvas, -SIM_W * 0.5, -SIM_H * 0.5);
+
+        if (simMode !== 'hourglass') {
+          ctx.fillStyle = isLightTheme ? '#475569' : ((simMode === 'snow') ? '#94a3b8' : '#64748b');
+          for (let my = 1; my < MESH_H - 1; my++) {
+            const row = my * MESH_W;
+            for (let mx = 1; mx < MESH_W - 1; mx++) {
+              if (pgWallGrid[row + mx] === 1) ctx.fillRect(mx * MESH_STEP - halfW, my * MESH_STEP - halfH, MESH_STEP, MESH_STEP);
+            }
+          }
+        }
+
+        if (showMeshOverlay && settledCount > 0) {
+          ctx.lineWidth = 0.7;
+          ctx.strokeStyle = isLightTheme ? 'rgba(14, 116, 144, 0.5)' : 'rgba(34, 211, 238, 0.45)';
+          ctx.beginPath();
+          for (let cy = 0; cy < TRI_H; cy++) {
+            const y0 = cy * TRI_STEP - halfH;
+            const y1 = y0 + TRI_STEP;
+            for (let cx = 0; cx < TRI_W; cx++) {
+              const base = (cy * TRI_W + cx) * 2;
+              if (triOcc[base] === 0 && triOcc[base + 1] === 0) continue;
+              const x0 = cx * TRI_STEP - halfW;
+              const x1 = x0 + TRI_STEP;
+              ctx.moveTo(x0, y0); ctx.lineTo(x1, y0); ctx.lineTo(x0, y1); ctx.closePath();
+            }
+          }
+          ctx.stroke();
+        }
+
+        if (simMode === 'hourglass') {
+          ctx.beginPath();
+          for (let y = -HALF_H; y <= HALF_H; y += 4) {
+            const p = getWallProfile(y);
+            if (y === -HALF_H) ctx.moveTo(p.r, y); else ctx.lineTo(p.r, y);
+          }
+          for (let y = HALF_H; y >= -HALF_H; y -= 4) ctx.lineTo(-getWallProfile(y).r, y);
+          ctx.closePath();
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = isLightTheme ? 'rgba(51, 65, 85, 0.65)' : 'rgba(226, 232, 240, 0.55)';
+          ctx.stroke();
+
+          const neckR = Math.max(neckHalfW + 3, 6);
+          ctx.strokeStyle = '#d97706';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(-neckR, 0);
+          ctx.lineTo(neckR, 0);
+          ctx.stroke();
+
+          const capW = BULB_R * 2 + 34;
+          const capH = 22;
+          const brassGrad = ctx.createLinearGradient(-capW * 0.5, 0, capW * 0.5, 0);
+          brassGrad.addColorStop(0, '#78350f');
+          brassGrad.addColorStop(0.5, '#fcd34d');
+          brassGrad.addColorStop(1, '#451a03');
+          ctx.fillStyle = brassGrad;
+          ctx.fillRect(-BULB_R - 12, -HALF_H, 8, HALF_H * 2);
+          ctx.fillRect(BULB_R + 4, -HALF_H, 8, HALF_H * 2);
+          ctx.beginPath(); ctx.roundRect(-capW * 0.5, -HALF_H - capH + 2, capW, capH, 6); ctx.fill();
+          ctx.beginPath(); ctx.roundRect(-capW * 0.5, HALF_H - 2, capW, capH, 6); ctx.fill();
+        } else {
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+          ctx.strokeRect(-PG_HALF_W, -PG_HALF_H, PG_HALF_W * 2, PG_HALF_H * 2);
+        }
+
+        if (simMode !== 'hourglass' && (isPgHover || isPgPointerDown)) {
+          const rad = (pgTool === 'wall') ? pgBrushRadius * 0.6 : pgBrushRadius;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(pgPointerX, pgPointerY, rad, 0, Math.PI * 2);
+          ctx.strokeStyle = pgTool === 'erase' ? 'rgba(248, 113, 113, 0.8)' : 'rgba(251, 191, 36, 0.75)';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      let fpsFrames = 0;
+      let fpsLast = performance.now();
+      let prevBottomCount = 0;
+      let flowSmooth = 0;
+
+      function resizeCanvas() {
+        const rect = canvasWrap.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.max(100, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(100, Math.floor(rect.height * dpr));
+      }
+
+      function loop(now) {
+        const t0 = performance.now();
+        if (simMode === 'muda') {
+          mudaFrame(now);
+        } else {
+          if (!lastHourglassTickMs) lastHourglassTickMs = now;
+          const dSec = Math.min(0.25, Math.max(0, (now - lastHourglassTickMs) / 1000));
+          lastHourglassTickMs = now;
+
+          if (simMode === 'hourglass') {
+            if (hourglassStyle === 'practical') {
+              stepPracticalHourglass(dSec);
+            } else {
+              const upSign = Math.cos(theta) >= 0 ? 1 : -1;
+              let remainingTop = 0;
+              for (let i = 0; i < activeGrainCount; i++) {
+                if (py[i] * upSign < -8) remainingTop++;
+              }
+              if (remainingTop > 0 && hourglassElapsedSec < hourglassDurationSec) {
+                hourglassElapsedSec = Math.min(hourglassDurationSec, hourglassElapsedSec + dSec);
+              }
+              syncHourglassDurationUI();
+            }
+          }
+          spawnSnowfall();
+          applyPlaygroundTool();
+          stepPhysics();
+          render();
+        }
+        const dtSim = performance.now() - t0;
+
+        fpsFrames++;
+        if (now - fpsLast >= 250) {
+          const elapsed = (now - fpsLast) / 1000;
+          const fps = Math.round(fpsFrames / elapsed);
+          const fpsEl = document.getElementById('stat-fps');
+          fpsEl.textContent = fps;
+          fpsEl.className = fps >= 45 ? 'font-semibold text-emerald-400' : (fps >= 20 ? 'font-semibold text-amber-400' : 'font-semibold text-red-400');
+          document.getElementById('stat-ms').textContent = `${dtSim.toFixed(1)}ms`;
+
+          if (simMode === 'hourglass') {
+            const upSign = Math.cos(theta) >= 0 ? 1 : -1;
+            let topCnt = 0, botCnt = 0;
+            for (let i = 0; i < activeGrainCount; i++) {
+              if (py[i] * upSign < 0) topCnt++; else botCnt++;
+            }
+            const flowRaw = Math.max(0, (botCnt - prevBottomCount) / elapsed);
+            flowSmooth = flowSmooth * 0.5 + flowRaw * 0.5;
+            prevBottomCount = botCnt;
+
+            document.getElementById('stat-top').textContent = topCnt.toLocaleString();
+            document.getElementById('stat-bottom').textContent = botCnt.toLocaleString();
+            document.getElementById('stat-mesh').textContent = settledCount.toLocaleString();
+            document.getElementById('stat-angle').textContent = `${Math.round(((theta * 180 / Math.PI) % 360 + 360) % 360)}°`;
+            syncHourglassDurationUI();
+            updateSandSound(flowSmooth);
+          } else {
+            updateSandSound(0);
+            updateCountUI();
+          }
+
+          fpsFrames = 0;
+          fpsLast = now;
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      const settingsPanel = document.getElementById('settings-panel');
+      document.getElementById('btn-settings').addEventListener('click', () => {
+        if (simMode === 'muda') {
+          const nextHidden = !mudaPanel.hidden;
+          mudaPanel.hidden = nextHidden;
+          mudaPanel.style.display = nextHidden ? 'none' : '';
+          settingsPanel.classList.add('hidden');
+          return;
+        }
+        mudaPanel.hidden = true; mudaPanel.style.display = 'none';
+        settingsPanel.classList.toggle('hidden');
+      });
+      document.getElementById('btn-close-settings').addEventListener('click', () => settingsPanel.classList.add('hidden'));
+
+      document.getElementById('btn-flip').addEventListener('click', () => {
+        ensureAudioReady();
+        wakeAllGrains();
+        if (!planarMode) {
+          targetTheta += Math.PI;
+          if (simMode === 'hourglass') {
+            hourglassElapsedSec = 0;
+            lastHourglassTickMs = performance.now();
+            syncHourglassDurationUI();
+          }
+        }
+        playHeavyThud(1.2);
+      });
+
+      document.getElementById('btn-shake').addEventListener('click', () => {
+        ensureAudioReady();
+        wakeAllGrains();
+        playHeavyThud(1.5);
+        if (simMode === 'muda') {
+          mudaP.forEach((p) => { p.vx += (Math.random() - 0.5) * 6.5; p.vy += (Math.random() - 0.5) * 6.5; });
+          return;
+        }
+        for (let i = 0; i < activeGrainCount; i++) {
+          vx[i] += (Math.random() - 0.5) * 3.8;
+          vy[i] += (Math.random() - 0.5) * 3.8;
+        }
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        ensureAudioReady();
+        if (simMode === 'muda') { mudaInit(); return; }
+        theta = 0; targetTheta = 0; omega = 0; prevBottomCount = 0;
+        hourglassElapsedSec = 0;
+        lastHourglassTickMs = performance.now();
+        initParticles();
+      });
+
+      function applyTheme(light) {
+        isLightTheme = light;
+        document.body.classList.toggle('light-theme', isLightTheme);
+        document.getElementById('theme-label').textContent = isLightTheme ? '白' : '黒';
+        const btnTS = document.getElementById('btn-theme-settings');
+        btnTS.textContent = isLightTheme ? 'ON' : 'OFF';
+        btnTS.className = isLightTheme
+          ? 'px-2.5 py-1 rounded-full border border-sky-400/60 bg-sky-500/20 text-[11px] font-semibold text-sky-200 cursor-pointer'
+          : 'px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer';
+      }
+
+      const colorSchemeQuery = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)');
+      if (colorSchemeQuery) {
+        applyTheme(colorSchemeQuery.matches);
+        colorSchemeQuery.addEventListener('change', (e) => applyTheme(e.matches));
+      }
+
+      document.getElementById('btn-theme').addEventListener('click', () => applyTheme(!isLightTheme));
+      document.getElementById('btn-theme-settings').addEventListener('click', () => applyTheme(!isLightTheme));
+
+      document.getElementById('btn-sound').addEventListener('click', () => {
+        soundEnabled = !soundEnabled;
+        if (soundEnabled) { ensureAudioReady(); playModeInteractionSound(640, 0.08); }
+        else if (noiseGain && audioCtx) { noiseGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05); }
+        document.getElementById('sound-label').textContent = soundEnabled ? '音ON' : '音OFF';
+      });
+
+      document.querySelectorAll('.preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          grainCount = parseInt(btn.dataset.count, 10);
+          customGrainSize = null;
+          document.querySelectorAll('.preset-btn').forEach((b) => {
+            b.className = 'preset-btn py-1.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] text-slate-300 cursor-pointer';
+          });
+          btn.className = 'preset-btn py-1.5 rounded-full border border-amber-500/60 bg-amber-500/20 text-[11px] font-semibold text-amber-200 cursor-pointer';
+          theta = 0; targetTheta = 0; omega = 0; prevBottomCount = 0;
+          initParticles();
+        });
+      });
+
+      document.querySelectorAll('.mat-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          currentMat = btn.dataset.mat;
+          document.querySelectorAll('.mat-btn').forEach((b) => {
+            b.className = 'mat-btn py-1.5 px-2.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-xs text-slate-200 cursor-pointer';
+          });
+          btn.className = 'mat-btn py-1.5 px-2.5 rounded-full border border-amber-500/60 bg-amber-500/20 text-xs font-semibold text-amber-200 cursor-pointer';
+          applyMaterialColors();
+        });
+      });
+
+      document.getElementById('slider-size').addEventListener('input', (e) => {
+        customGrainSize = parseFloat(e.target.value);
+        grainRadius = customGrainSize;
+        document.getElementById('val-size').textContent = `${grainRadius.toFixed(1)} px`;
+        wakeAllGrains();
+        rebuildSpatialGrid();
+      });
+
+      document.getElementById('slider-neck').addEventListener('input', (e) => {
+        neckHalfW = Math.max(0.5, parseFloat(e.target.value) || 6.0);
+        document.getElementById('val-neck').textContent = `${neckHalfW.toFixed(1)} px`;
+        updatePinchY();
+      });
+
+      document.querySelectorAll('.hgstyle-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextStyle = btn.dataset.hgstyle;
+          if (nextStyle !== 'practical' && nextStyle !== 'play') return;
+          hourglassStyle = nextStyle;
+          hourglassElapsedSec = 0;
+          lastHourglassTickMs = performance.now();
+          syncHourglassDurationUI();
+          if (simMode === 'hourglass') {
+            initParticles();
+          }
+        });
+      });
+
+      document.getElementById('slider-duration').addEventListener('input', (e) => {
+        hourglassDurationSec = Math.max(5, parseInt(e.target.value, 10) || 60);
+        hourglassElapsedSec = 0;
+        lastHourglassTickMs = performance.now();
+        syncHourglassDurationUI();
+      });
+      document.querySelectorAll('.dur-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          hourglassDurationSec = Math.max(5, parseInt(btn.dataset.sec, 10) || 60);
+          hourglassElapsedSec = 0;
+          lastHourglassTickMs = performance.now();
+          syncHourglassDurationUI();
+        });
+      });
+
+      const btnCluster = document.getElementById('btn-cluster');
+      btnCluster.addEventListener('click', () => {
+        clusterMode = !clusterMode;
+        btnCluster.textContent = clusterMode ? 'ON' : 'OFF';
+        btnCluster.className = clusterMode
+          ? 'px-2.5 py-1 rounded-full border border-emerald-400/60 bg-emerald-500/20 text-[11px] font-semibold text-emerald-200 cursor-pointer'
+          : 'px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer';
+      });
+
+      const btnStrict = document.getElementById('btn-strict');
+      const btnMeshVis = document.getElementById('btn-mesh-vis');
+      btnStrict.addEventListener('click', () => {
+        strictMode = !strictMode;
+        btnStrict.textContent = strictMode ? 'ON' : 'OFF';
+        btnStrict.className = strictMode
+          ? 'px-2.5 py-1 rounded-full border border-red-500/60 bg-red-500/20 text-[11px] font-semibold text-red-200 cursor-pointer'
+          : 'px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer';
+      });
+      btnMeshVis.addEventListener('click', () => {
+        showMeshOverlay = !showMeshOverlay;
+        btnMeshVis.textContent = showMeshOverlay ? 'ON' : 'OFF';
+        btnMeshVis.className = showMeshOverlay
+          ? 'px-2.5 py-1 rounded-full border border-cyan-400 bg-cyan-500/30 text-[11px] font-semibold text-cyan-100 cursor-pointer'
+          : 'px-2.5 py-1 rounded-full border border-cyan-500/40 bg-cyan-500/15 text-[11px] font-semibold text-cyan-200 cursor-pointer';
+      });
+
+      function getPointerAngle(e) {
+        const rect = canvas.getBoundingClientRect();
+        return Math.atan2(e.clientY - (rect.top + rect.height * 0.5), e.clientX - (rect.left + rect.width * 0.5));
+      }
+
+      function clientToLocalSim(e) {
+        const rect = canvas.getBoundingClientRect();
+        const dpr = canvas.width / rect.width;
+        const scale = simMode === 'hourglass'
+          ? Math.min(canvas.width / SIM_W, canvas.height / SIM_H) * 0.84
+          : Math.min(canvas.width / SIM_W, canvas.height / SIM_H);
+        const sx = (e.clientX - rect.left) * dpr - canvas.width * 0.5;
+        const sy = (e.clientY - rect.top) * dpr - canvas.height * 0.5;
+        const rot = planarMode ? 0 : -theta;
+        const cos = Math.cos(rot);
+        const sin = Math.sin(rot);
+        return { x: (sx * cos - sy * sin) / scale, y: (sx * sin + sy * cos) / scale };
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        ensureAudioReady();
+        canvas.setPointerCapture(e.pointerId);
+        if (simMode === 'hourglass') {
+          if (planarMode) return;
+          isDragging = true;
+          dragStartAngle = getPointerAngle(e);
+          dragBaseTheta = theta;
+        } else if (simMode === 'playground' || simMode === 'snow') {
+          isPgPointerDown = true; isPgHover = true;
+          const pt = clientToLocalSim(e);
+          pgPointerX = pt.x; pgPointerY = pt.y;
+          pgPrevX = pt.x; pgPrevY = pt.y;
+          applyPlaygroundTool();
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (simMode === 'hourglass') {
+          if (!isDragging || planarMode) return;
+          let delta = getPointerAngle(e) - dragStartAngle;
+          if (delta > Math.PI) delta -= Math.PI * 2;
+          if (delta < -Math.PI) delta += Math.PI * 2;
+          theta = dragBaseTheta + delta;
+          targetTheta = theta;
+        } else if (simMode === 'playground' || simMode === 'snow') {
+          isPgHover = true;
+          const pt = clientToLocalSim(e);
+          if (isPgPointerDown) {
+            if (pgTool === 'wall') {
+              drawPgLine(pgPointerX, pgPointerY, pt.x, pt.y, pgBrushRadius * 0.6);
+              wakeInRadius(pt.x, pt.y, pgBrushRadius * 0.8);
+            } else if (pgTool === 'erase') {
+              drawPgBrush(pgWallGrid, pt.x, pt.y, pgBrushRadius, 0);
+              wakeInRadius(pt.x, pt.y, pgBrushRadius + 8);
+            }
+          }
+          pgPointerX = pt.x; pgPointerY = pt.y;
+        }
+      });
+
+      function endDrag() {
+        isPgPointerDown = false;
+        if (!isDragging) return;
+        isDragging = false;
+        targetTheta = theta;
+      }
+      canvas.addEventListener('pointerup', endDrag);
+      canvas.addEventListener('pointercancel', endDrag);
+      canvas.addEventListener('pointerleave', () => { isPgHover = false; });
+
+      const btnModeHourglass = document.getElementById('mode-hourglass');
+      const btnModePlayground = document.getElementById('mode-playground');
+      const btnModeSnow = document.getElementById('mode-snow');
+      const btnModeMuda = document.getElementById('mode-muda');
+      const pgToolbar = document.getElementById('pg-toolbar');
+      const hourglassHud = document.getElementById('hourglass-hud');
+
+      function setMode(nextMode) {
+        const prevMode = simMode;
+        simMode = nextMode;
+        listeningTool = null;
+        renderKeybindBadges();
+
+        settingsPanel.classList.add('hidden');
+        mudaPanel.hidden = true; mudaPanel.style.display = 'none';
+        mudaSetUI(simMode === 'muda', prevMode === 'muda' && nextMode !== 'muda');
+
+        theta = 0; targetTheta = 0; omega = 0; prevBottomCount = 0;
+        const inactive = 'px-3 py-1.5 rounded-full text-xs font-semibold text-slate-300 hover:bg-white/10 border border-transparent transition cursor-pointer';
+        btnModeHourglass.className = inactive;
+        btnModePlayground.className = inactive;
+        btnModeSnow.className = inactive;
+        btnModeMuda.className = inactive;
+
+        resizeCanvas();
+        syncSimDimensionsToViewport();
+
+        if (simMode === 'muda') {
+          btnModeMuda.className = 'px-3 py-1.5 rounded-full text-xs font-semibold bg-cyan-500/25 text-cyan-200 border border-cyan-500/50 transition cursor-pointer';
+          pgToolbar.classList.add('hidden');
+          hourglassHud.classList.add('hidden');
+          document.getElementById('snow-controls').classList.add('hidden');
+          canvas.className = 'w-full h-full cursor-pointer';
+          mudaLastTime = 0;
+          mudaInit();
+          if (noiseGain && audioCtx) noiseGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+          return;
+        }
+
+        if (simMode === 'hourglass') {
+          btnModeHourglass.className = 'px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500/25 text-amber-200 border border-amber-500/50 transition cursor-pointer';
+          pgToolbar.classList.add('hidden');
+          hourglassHud.classList.remove('hidden');
+          document.getElementById('hourglass-duration-box').classList.remove('hidden');
+          canvas.className = planarMode ? 'w-full h-full cursor-default' : 'w-full h-full cursor-grab active:cursor-grabbing';
+        } else if (simMode === 'playground') {
+          btnModePlayground.className = 'px-3 py-1.5 rounded-full text-xs font-semibold bg-cyan-500/25 text-cyan-200 border border-cyan-500/50 transition cursor-pointer';
+          pgToolbar.classList.remove('hidden');
+          hourglassHud.classList.add('hidden');
+          document.getElementById('hourglass-duration-box').classList.add('hidden');
+          document.getElementById('snow-controls').classList.add('hidden');
+          canvas.className = 'w-full h-full cursor-crosshair';
+          initPlaygroundStarterWalls();
+        } else {
+          btnModeSnow.className = 'px-3 py-1.5 rounded-full text-xs font-semibold bg-sky-500/25 text-sky-200 border border-sky-400/60 transition cursor-pointer';
+          pgToolbar.classList.remove('hidden');
+          hourglassHud.classList.add('hidden');
+          document.getElementById('hourglass-duration-box').classList.add('hidden');
+          document.getElementById('snow-controls').classList.remove('hidden');
+          canvas.className = 'w-full h-full cursor-crosshair';
+          if (planarMode) setPlanarMode(false);
+          initSnowStarterWalls();
+        }
+        updateGyroAndPlanarUI();
+        initParticles();
+      }
+
+      btnModeHourglass.addEventListener('click', () => setMode('hourglass'));
+      btnModePlayground.addEventListener('click', () => setMode('playground'));
+      btnModeSnow.addEventListener('click', () => setMode('snow'));
+      btnModeMuda.addEventListener('click', () => setMode('muda'));
+
+      function selectPgTool(toolName) {
+        pgTool = toolName;
+        document.querySelectorAll('.pg-tool-btn').forEach((b) => {
+          b.className = (b.dataset.pgtool === toolName)
+            ? 'pg-tool-btn border border-amber-500/60 bg-amber-500/20 text-[11px] sm:text-xs font-semibold text-amber-200 cursor-pointer'
+            : 'pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer';
+        });
+      }
+
+      document.querySelectorAll('.pg-tool-btn').forEach((btn) => {
+        btn.addEventListener('click', () => selectPgTool(btn.dataset.pgtool));
+      });
+
+      const toolboxFooter = document.getElementById('toolbox-footer');
+      const topHeader = document.getElementById('top-header');
+      let ctrlPressedAlone = false;
+      let allUiHidden = false;
+      const btnUiRestore = document.getElementById('btn-ui-restore');
+
+      function toggleAllUI() {
+        allUiHidden = !allUiHidden;
+        topHeader.classList.toggle('hidden', allUiHidden);
+        toolboxFooter.classList.toggle('hidden', allUiHidden);
+        btnUiRestore.classList.toggle('hidden', !allUiHidden);
+        if (allUiHidden) {
+          settingsPanel.classList.add('hidden');
+          hourglassHud.classList.add('hidden');
+          mudaSetUI(false, false);
+        } else {
+          mudaSetUI(simMode === 'muda', false);
+          if (simMode === 'hourglass') hourglassHud.classList.remove('hidden');
+        }
+      }
+
+      document.getElementById('btn-ui-toggle').addEventListener('click', toggleAllUI);
+      btnUiRestore.addEventListener('click', toggleAllUI);
+
+      const btnGyro = document.getElementById('btn-gyro');
+      const btnGyroModeNone = document.getElementById('btn-gyro-mode-none');
+      const btnGyroModeOrient = document.getElementById('btn-gyro-mode-orient');
+      const btnGyroModeMotion = document.getElementById('btn-gyro-mode-motion');
+      const btnGyroModeBoth = document.getElementById('btn-gyro-mode-both');
+      const btnPlanarMode = document.getElementById('btn-planar-mode');
+      const mPlanar = document.getElementById('m-planar');
+
+      function updateGyroAndPlanarUI() {
+        const activeCls = 'px-2 py-1 rounded-full border border-sky-400/60 bg-sky-500/20 text-[11px] font-semibold text-sky-200 cursor-pointer';
+        const idleCls = 'px-2 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer';
+        const effectiveMode = gyroEnabled ? gyroSensorMode : 'none';
+        if (btnGyroModeNone) btnGyroModeNone.className = effectiveMode === 'none' ? activeCls : idleCls;
+        if (btnGyroModeOrient) btnGyroModeOrient.className = effectiveMode === 'orientation' ? activeCls : idleCls;
+        if (btnGyroModeMotion) btnGyroModeMotion.className = effectiveMode === 'motion' ? activeCls : idleCls;
+        if (btnGyroModeBoth) btnGyroModeBoth.className = effectiveMode === 'both' ? activeCls : idleCls;
+
+        if (btnPlanarMode) {
+          const isSnow = simMode === 'snow';
+          const effectivePlanar = planarMode && !isSnow;
+          btnPlanarMode.disabled = isSnow;
+          btnPlanarMode.textContent = isSnow ? '不可' : (effectivePlanar ? 'ON' : 'OFF');
+          btnPlanarMode.className = isSnow
+            ? 'px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-500 opacity-50 cursor-not-allowed'
+            : (effectivePlanar
+              ? 'px-2.5 py-1 rounded-full border border-indigo-400/60 bg-indigo-500/20 text-[11px] font-semibold text-indigo-200 cursor-pointer'
+              : 'px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer');
+        }
+        if (mPlanar) {
+          const isSnow = simMode === 'snow';
+          mPlanar.disabled = isSnow;
+          mPlanar.checked = planarMode && !isSnow;
+        }
+      }
+
+      function handleDeviceOrientation(e) {
+        if (!gyroEnabled || isDragging || planarMode) return;
+        if (gyroSensorMode !== 'orientation' && gyroSensorMode !== 'both') return;
+        if (typeof e.gamma === 'number') targetTheta = (e.gamma * Math.PI) / 180;
+      }
+
+      function handleDeviceMotion(e) {
+        if (!gyroEnabled) return;
+        if (gyroSensorMode !== 'motion' && gyroSensorMode !== 'both') return;
+        const acc = e.accelerationIncludingGravity || e.acceleration;
+        if (!acc) return;
+        const ax = typeof acc.x === 'number' ? acc.x : 0;
+        const ay = typeof acc.y === 'number' ? acc.y : 0;
+        gyroAccelX = gyroAccelX * 0.7 + (ax / 9.8) * 0.3;
+        gyroAccelY = gyroAccelY * 0.7 + (-ay / 9.8) * 0.3;
+      }
+
+      function attachGyroListeners() {
+        window.addEventListener('deviceorientation', handleDeviceOrientation);
+        window.addEventListener('devicemotion', handleDeviceMotion);
+      }
+
+      function detachGyroListeners() {
+        window.removeEventListener('deviceorientation', handleDeviceOrientation);
+        window.removeEventListener('devicemotion', handleDeviceMotion);
+        gyroAccelX = 0; gyroAccelY = 0;
+      }
+
+      async function setGyroEnabled(nextState) {
+        if (nextState) {
+          if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+            try { if (await DeviceOrientationEvent.requestPermission() !== 'granted') return; } catch (_) { return; }
+          }
+          gyroEnabled = true;
+          if (gyroSensorMode === 'none') gyroSensorMode = 'orientation';
+          attachGyroListeners();
+          btnGyro.textContent = 'ON';
+          btnGyro.className = 'px-2.5 py-1 rounded-full border border-sky-400/60 bg-sky-500/20 text-[11px] font-semibold text-sky-200 cursor-pointer';
+        } else {
+          gyroEnabled = false;
+          gyroSensorMode = 'none';
+          detachGyroListeners();
+          btnGyro.textContent = 'OFF';
+          btnGyro.className = 'px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer';
+        }
+        updateGyroAndPlanarUI();
+      }
+
+      function setGyroMode(mode) {
+        if (mode === 'none') { gyroSensorMode = 'none'; setGyroEnabled(false); return; }
+        gyroSensorMode = mode;
+        if (!gyroEnabled) setGyroEnabled(true);
+        else updateGyroAndPlanarUI();
+      }
+
+      function setPlanarMode(enabled) {
+        if (simMode === 'snow') { planarMode = false; updateGyroAndPlanarUI(); return; }
+        planarMode = Boolean(enabled);
+        if (planarMode) { theta = 0; targetTheta = 0; omega = 0; wakeAllGrains(); }
+        if (simMode === 'hourglass') {
+          canvas.className = planarMode ? 'w-full h-full cursor-default' : 'w-full h-full cursor-grab active:cursor-grabbing';
+        }
+        updateGyroAndPlanarUI();
+      }
+
+      btnGyro.addEventListener('click', () => setGyroEnabled(!gyroEnabled));
+      if (btnGyroModeNone) btnGyroModeNone.addEventListener('click', () => setGyroMode('none'));
+      if (btnGyroModeOrient) btnGyroModeOrient.addEventListener('click', () => setGyroMode('orientation'));
+      if (btnGyroModeMotion) btnGyroModeMotion.addEventListener('click', () => setGyroMode('motion'));
+      if (btnGyroModeBoth) btnGyroModeBoth.addEventListener('click', () => setGyroMode('both'));
+      if (btnPlanarMode) btnPlanarMode.addEventListener('click', () => setPlanarMode(!planarMode));
+      if (mPlanar) mPlanar.addEventListener('change', (e) => setPlanarMode(e.target.checked));
+      updateGyroAndPlanarUI();
+
+      window.addEventListener('keydown', (e) => {
+        if (listeningTool) {
+          e.preventDefault();
+          if (e.key === 'Escape') { listeningTool = null; renderKeybindBadges(); return; }
+          const norm = normalizeKeyCode(e);
+          if (norm) { keybindings[listeningTool] = norm; saveKeybindings(); listeningTool = null; renderKeybindBadges(); }
+          return;
+        }
+        if (e.key === 'F1') { e.preventDefault(); if (!e.repeat) toggleAllUI(); return; }
+        if (e.key === 'Control') { if (!e.repeat) ctrlPressedAlone = true; return; }
+        ctrlPressedAlone = false;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+        const pressed = e.key === ' ' ? 'Space' : (e.key.length === 1 ? e.key.toLowerCase() : e.key);
+        for (const toolName of Object.keys(keybindings)) {
+          if (keybindings[toolName] === pressed) { selectPgTool(toolName); break; }
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (e.key === 'Control' && ctrlPressedAlone) {
+          ctrlPressedAlone = false;
+          toolboxFooter.classList.toggle('hidden');
+        }
+      });
+
+      document.getElementById('slider-wind').addEventListener('input', (e) => { snowWind = parseFloat(e.target.value); });
+      document.getElementById('slider-snowrate').addEventListener('input', (e) => { snowRate = parseInt(e.target.value, 10); });
+      document.getElementById('slider-brush').addEventListener('input', (e) => {
+        pgBrushRadius = parseInt(e.target.value, 10);
+        document.getElementById('val-brush').textContent = `${pgBrushRadius}px`;
+      });
+
+      document.getElementById('btn-pg-fill').addEventListener('click', () => {
+        ensureAudioReady();
+        const pal = (simMode === 'snow') ? MATERIALS.snow.palette : MATERIALS[currentMat].palette;
+        ensureCapacity(activeGrainCount + grainCount);
+        for (let k = 0; k < grainCount; k++) {
+          const idx = activeGrainCount++;
+          px[idx] = (Math.random() * 2 - 1) * (PG_HALF_W - grainRadius * 3);
+          py[idx] = -PG_HALF_H + 10 + Math.random() * 140;
+          vx[idx] = (Math.random() - 0.5) * 0.5;
+          vy[idx] = 0;
+          pState[idx] = 0; pSleepTimer[idx] = 0;
+          const c = pal[Math.floor(Math.random() * pal.length)];
+          pColor[idx] = (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0];
+        }
+        playModeInteractionSound(540, 0.08);
+      });
+
+      document.getElementById('btn-pg-clear-sand').addEventListener('click', () => {
+        activeGrainCount = 0;
+        meshGrid.fill(0); triOcc.fill(0); triVx.fill(0); triVy.fill(0);
+        settledCount = 0;
+        updateCountUI();
+      });
+
+      document.getElementById('btn-pg-clear-wall').addEventListener('click', () => {
+        pgWallGrid.fill(0);
+        wakeAllGrains();
+      });
+
+      window.addEventListener('resize', () => {
+        resizeCanvas();
+        if (simMode === 'muda') {
+          mudaSetUI(!allUiHidden);
+          mudaInit();
+          return;
+        }
+        mudaSetUI(false);
+        if (simMode !== 'hourglass') {
+          syncSimDimensionsToViewport();
+          if (simMode === 'playground') initPlaygroundStarterWalls();
+          else initSnowStarterWalls();
+          wakeAllGrains();
+        }
+      });
+
+      window.addEventListener('load', () => {
+        renderKeybindBadges();
+        syncHourglassDurationUI();
+        resizeCanvas();
+        syncSimDimensionsToViewport();
+        setMode(simMode);
+        requestAnimationFrame(loop);
+      });
+    })();
+  </script>
+</body>
+</html>

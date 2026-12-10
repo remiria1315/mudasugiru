@@ -1,0 +1,85 @@
+  <div id="muda-hero" class="fixed inset-0 z-[5] pointer-events-none grid place-content-center text-center px-4">
+    <h1 id="m-h" aria-label="MUDA">
+      <span style="--i: 0; --d: -10">M</span><span style="--i: 1; --d: -4">U</span><span style="--i: 2; --d: 4">D</span><span style="--i: 3; --d: 10">A</span>
+    </h1>
+  </div>
+
+  <aside id="muda-panel" hidden class="fixed top-16 right-3 z-30 w-[calc(100vw-24px)] sm:w-80 max-h-[calc(100vh-140px)] overflow-y-auto rounded-2xl p-4 flex flex-col gap-3.5">
+    <div class="flex items-center justify-between">
+      <span class="m-title">MUDA</span>
+      <button type="button" id="m-close" class="m-btn">閉じる</button>
+    </div>
+    <div class="m-sec">
+      <div class="m-title">Simulation</div>
+      <label>
+        <span class="m-lbl">粒子数 <span class="m-val" id="m-val-count">3000</span></span>
+        <input type="range" id="m-count" min="500" max="8000" step="250" value="3000" />
+      </label>
+      <button type="button" id="m-respawn" class="m-btn">粒子を再生成</button>
+      <label>
+        <span class="m-lbl">ダンプ（減衰） <span class="m-val" id="m-val-drag">0.99</span></span>
+        <input type="range" id="m-drag" min="0.80" max="0.999" step="0.005" value="0.99" />
+      </label>
+      <label>
+        <span class="m-lbl">標準引力 <span class="m-val" id="m-val-force">1.8</span></span>
+        <input type="range" id="m-force" min="0.5" max="10" step="0.1" value="1.8" />
+      </label>
+      <label>
+        <span class="m-lbl">渦の強さ <span class="m-val" id="m-val-swirl">0.15</span></span>
+        <input type="range" id="m-swirl" min="0" max="1" step="0.01" value="0.15" />
+      </label>
+      <label class="m-check">コリジョン（反発）<input type="checkbox" id="m-collision" /></label>
+      <label class="m-check">衝突音（効果音）<input type="checkbox" id="m-audio" /></label>
+    </div>
+
+    <div class="m-sec">
+      <div class="m-title">Sensor &amp; Plane</div>
+      <div class="flex flex-col gap-1.5">
+        <span style="font-weight:600;">ジャイロモード</span>
+        <div class="flex flex-wrap items-center gap-1">
+          <button type="button" id="m-gyro-none" class="m-btn">無し</button>
+          <button type="button" id="m-gyro-orient" class="m-btn">向き</button>
+          <button type="button" id="m-gyro-motion" class="m-btn">動き</button>
+          <button type="button" id="m-gyro-both" class="m-btn">向き、動き</button>
+        </div>
+      </div>
+      <label class="m-check">平面モード<input type="checkbox" id="m-planar" /></label>
+    </div>
+
+    <div class="m-sec">
+      <div class="m-title">Graphics</div>
+      <label class="m-check">パス描画（糸）<input type="checkbox" id="m-draw-lines" checked /></label>
+      <label>
+        <span class="m-lbl">粒子サイズ <span class="m-val" id="m-val-size">2px</span></span>
+        <input type="range" id="m-size" min="1" max="10" step="0.5" value="2" />
+      </label>
+      <label>
+        <span class="m-lbl">糸の最小幅 <span class="m-val" id="m-val-min-width">0.5px</span></span>
+        <input type="range" id="m-min-width" min="0.1" max="5" step="0.1" value="0.5" />
+      </label>
+      <label>
+        <span class="m-lbl">糸の最大幅 <span class="m-val" id="m-val-max-width">5.5px</span></span>
+        <input type="range" id="m-max-width" min="0.5" max="15" step="0.5" value="5.5" />
+      </label>
+      <label>
+        <span class="m-lbl">糸の最大距離 <span class="m-val" id="m-val-max-dist">400px</span></span>
+        <input type="range" id="m-max-dist" min="100" max="1000" step="50" value="400" />
+      </label>
+      <label>
+        <span class="m-lbl">発光（Glow） <span class="m-val" id="m-val-glow">10px</span></span>
+        <input type="range" id="m-glow" min="0" max="30" step="1" value="10" />
+      </label>
+    </div>
+  </aside>
+
+  <div id="muda-hold" hidden class="fixed left-3 bottom-24 z-20 flex gap-2">
+    <button type="button" id="m-hold-push" class="m-circle" title="反発 (Shift)">反発<br><small>Shift</small></button>
+    <button type="button" id="m-hold-slow" class="m-circle" title="減衰 (Space)">減衰<br><small>Space</small></button>
+    <button type="button" id="m-hold-strong" class="m-circle" title="強引力 (Ctrl)">強引力<br><small>Ctrl</small></button>
+  </div>
+
+  <div id="muda-debug" hidden>
+    FPS: <span id="m-dbg-fps">0</span><br />
+    Particles: <span id="m-dbg-count">0</span><br />
+    Avg Speed: <span id="m-dbg-speed">0.0</span> px/s
+  </div>
