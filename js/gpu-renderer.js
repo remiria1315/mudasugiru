@@ -86,6 +86,8 @@ void main() {
         vel += t * u_force * u_swirl * 100.0;
       }
     }
+    // ジャイロ重力
+    vel += u_gravity * u_dt * 60.0;
     vel *= u_drag;
     pos += vel * u_dt * 60.0;
     // 壁反射
@@ -549,6 +551,8 @@ void main() { outColor = vec4(0.0); }
           force: (opts.force || 0) / Math.max(dpr, 1), // 力をピクセル系に
           swirl: opts.swirl || 0,
           radius: (opts.radius || 180) * dpr,
+          gx: (opts.gx || 0) * dpr,
+          gy: (opts.gy || 0) * dpr,
         });
         // 線描画・コリジョン用に CPU へ
         this.downloadToMuda(particles);

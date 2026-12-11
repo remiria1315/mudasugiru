@@ -61,8 +61,33 @@ function applyPlaygroundTool() {
             }
           }
           S.playModeInteractionSound(660, 0.05);
+        } else if (S.pgTool === 'magnet') {
+          // 磁石: ポインタへ引き寄せ（壁の中の粒も起こす）
+          const r = S.pgBrushRadius + 28;
+          const rSq = r * r;
+          S.wakeInRadius(S.pgPointerX, S.pgPointerY, r);
+          for (let i = 0; i < S.activeGrainCount; i++) {
+            if (S.pState[i] === 2) continue;
+            const dx = S.pgPointerX - S.px[i];
+            const dy = S.pgPointerY - S.py[i];
+            const d2 = dx * dx + dy * dy;
+            if (d2 < rSq && d2 > 0.25) {
+              const dist = Math.sqrt(d2);
+              const falloff = 1 - dist / r;
+              const force = falloff * falloff * 1.8;
+              S.vx[i] += (dx / dist) * force;
+              S.vy[i] += (dy / dist) * force;
+              if (S.pState[i] === 1) { S.pState[i] = 0; S.pSleepTimer[i] = 0; }
+            }
+          }
+          S.playModeInteractionSound(520, 0.04);
+        } else if (S.isPgSpecialTool(S.pgTool) && S.simMode === 'playground') {
+          // デスポーン壁 / テレポート入口・出口
+          S.paintPgSpecial(S.pgTool, S.pgPointerX, S.pgPointerY, S.pgBrushRadius * 0.6);
+          S.wakeInRadius(S.pgPointerX, S.pgPointerY, S.pgBrushRadius * 0.8);
+          S.playModeInteractionSound(S.pgTool === 'despawn' ? 260 : 700, 0.05);
         }
-      
+
       }
 
   window.ModeHandlers['playground'] = {

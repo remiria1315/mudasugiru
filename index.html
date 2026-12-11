@@ -318,7 +318,7 @@
 
   <footer id="toolbox-footer" class="pointer-events-none fixed bottom-0 inset-x-0 z-20 p-2.5 sm:p-3 flex flex-col items-center gap-2">
     <div id="pg-toolbar" class="hidden pointer-events-auto w-full max-w-2xl rounded-2xl border border-white/15 bg-black/65 backdrop-blur-md p-2.5 flex flex-col gap-2.5 shadow-xl">
-      <div class="grid grid-cols-5 gap-2">
+      <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
         <button type="button" data-pgtool="pour" class="pg-tool-btn border border-amber-500/60 bg-amber-500/20 text-[11px] sm:text-xs font-semibold text-amber-200 cursor-pointer">
           <span class="pg-keybind" data-bind-tool="pour" title="クリックでキー割り当て">1</span>
           <span>注ぐ</span>
@@ -337,7 +337,35 @@
         </button>
         <button type="button" data-pgtool="stir" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
           <span class="pg-keybind" data-bind-tool="stir" title="クリックでキー割り当て">5</span>
-          <span>混ぜる</span>
+          <span>かき混ぜ</span>
+        </button>
+        <button type="button" data-pgtool="magnet" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="magnet" title="クリックでキー割り当て">6</span>
+          <span>磁石</span>
+        </button>
+      </div>
+
+      <!-- プレイグラウンド専用: デスポーン壁 / テレポート（A・B の入口=> と出口<=） -->
+      <div id="pg-tools-special" class="hidden grid grid-cols-3 sm:grid-cols-5 gap-2">
+        <button type="button" data-pgtool="despawn" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="despawn" title="クリックでキー割り当て">7</span>
+          <span>消滅壁</span>
+        </button>
+        <button type="button" data-pgtool="tpAIn" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="tpAIn" title="クリックでキー割り当て">8</span>
+          <span>A入口 =&gt;</span>
+        </button>
+        <button type="button" data-pgtool="tpAOut" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="tpAOut" title="クリックでキー割り当て">9</span>
+          <span>A出口 &lt;=</span>
+        </button>
+        <button type="button" data-pgtool="tpBIn" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="tpBIn" title="クリックでキー割り当て">0</span>
+          <span>B入口 =&gt;</span>
+        </button>
+        <button type="button" data-pgtool="tpBOut" class="pg-tool-btn border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] sm:text-xs font-semibold text-slate-300 cursor-pointer">
+          <span class="pg-keybind" data-bind-tool="tpBOut" title="クリックでキー割り当て">-</span>
+          <span>B出口 &lt;=</span>
         </button>
       </div>
 

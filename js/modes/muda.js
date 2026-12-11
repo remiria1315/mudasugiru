@@ -98,6 +98,23 @@ function mudaPlayBounce(speed) {
         } catch (_) {}
       
       }
+
+function mudaGyroAccel(S, dt) {
+        if (!S || !S.gyroEnabled || S.gyroSensorMode === 'none') return { x: 0, y: 0 };
+        let ax = (S.gyroAccelX || 0) * 0.55;
+        let ay = (S.gyroAccelY || 0) * 0.55;
+        if (S.gyroSensorMode === 'orientation' || S.gyroSensorMode === 'both') {
+          const th = S.targetTheta || 0;
+          ax += Math.sin(th) * 0.35;
+          ay += Math.cos(th) * 0.12;
+        }
+        if (S.planarMode) {
+          ax *= 1.4;
+          ay *= 1.4;
+        }
+        return { x: ax, y: ay };
+      }
+
 function mudaFrame(now) {
         const S = window.Sim;
 
@@ -124,6 +141,7 @@ function mudaFrame(now) {
         const pLen = S.mudaP.length;
         const baseR = S.MUDA.size;
         const useGpu = S.renderBackend === 'gpu' && window.SimGPU && window.SimGPU.enabled;
+        const gAcc = mudaGyroAccel(S, dt);
 
         let totalSpeed = 0;
 
@@ -136,6 +154,8 @@ function mudaFrame(now) {
             mouseY: S.mudaPtr.y,
             mouseDown: S.mudaDown,
             force: currentForce,
+            gx: gAcc.x,
+            gy: gAcc.y,
             swirl: S.MUDA.swirl,
             radius: 180,
           });
@@ -166,6 +186,9 @@ function mudaFrame(now) {
                 p.vy += (dx / d) * currentForce * S.MUDA.swirl * 100;
               }
             }
+            // ジャイロ重力
+            p.vx += gAcc.x * dt * 60;
+            p.vy += gAcc.y * dt * 60;
             p.vx *= drag;
             p.vy *= drag;
             p.x += p.vx * dt * 60;
@@ -316,6 +339,7 @@ function mudaResolveCollision(pLen, baseR) {
 
   window.ModeHandlers['muda'] = {
     id: 'muda',
+    mudaGyroAccel: mudaGyroAccel,
     mudaRgbToHsv: mudaRgbToHsv,
     mudaHsvNow: mudaHsvNow,
     mudaApplyColor: mudaApplyColor,

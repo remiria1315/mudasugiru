@@ -47,6 +47,8 @@ let SIM_W = 500;
       let substeps = 2;
       let currentMat = 'iron';
       let strictMode = false;
+      const COLLIDE_SLICES = 3; // 非厳密モードの衝突解決の分割数（2=従来, 3=軽量）
+      const RENDER_DPR_CAP = 1; // 描画解像度の上限（1=軽量, 2=高精細だが重い）
       let clusterMode = false;
       let showMeshOverlay = false;
       let isLightTheme = false;
@@ -80,11 +82,26 @@ let SIM_W = 500;
       let pgPrevY = 0;
       let snowTime = 0;
       let snowFrame = 0;
+      let physicsFrame = 0;
       let snowWind = 0.2;
       let snowRate = 8;
 
       const KEYBIND_STORAGE_KEY = 'sim_pg_tool_keybinds_v1';
-      const DEFAULT_KEYBINDS = { pour: '1', hand: '2', wall: '3', erase: '4', stir: '5' };
+      const DEFAULT_KEYBINDS = {
+        pour: '1', hand: '2', wall: '3', erase: '4', stir: '5', magnet: '6',
+        despawn: '7', tpAIn: '8', tpAOut: '9', tpBIn: '0', tpBOut: '-'
+      };
+      // 特殊ブロック: 0=なし 1=デスポーン壁 2=A入口 3=A出口 4=B入口 5=B出口
+      const PG_SP = { none: 0, despawn: 1, inA: 2, outA: 3, inB: 4, outB: 5 };
+      const PG_SP_BY_TOOL = { despawn: PG_SP.despawn, tpAIn: PG_SP.inA, tpAOut: PG_SP.outA, tpBIn: PG_SP.inB, tpBOut: PG_SP.outB };
+      const PG_SP_FILL = [
+        'rgba(0,0,0,0)',
+        'rgba(244, 63, 94, 0.95)',   // デスポーン壁
+        'rgba(168, 85, 247, 0.95)',  // A入口 =>
+        'rgba(192, 132, 252, 0.45)', // A出口 <=
+        'rgba(6, 182, 212, 0.95)',   // B入口 =>
+        'rgba(103, 232, 249, 0.45)'  // B出口 <=
+      ];
       let keybindings = loadKeybindings();
       let listeningTool = null;
 
@@ -93,13 +110,10 @@ let SIM_W = 500;
           const raw = localStorage.getItem(KEYBIND_STORAGE_KEY);
           if (!raw) return { ...DEFAULT_KEYBINDS };
           const parsed = JSON.parse(raw);
-          return {
-            pour: parsed.pour || DEFAULT_KEYBINDS.pour,
-            hand: parsed.hand || DEFAULT_KEYBINDS.hand,
-            wall: parsed.wall || DEFAULT_KEYBINDS.wall,
-            erase: parsed.erase || DEFAULT_KEYBINDS.erase,
-            stir: parsed.stir || DEFAULT_KEYBINDS.stir
-          };
+          // 保存済みの値を優先し、無いツールは既定値で補う（新ツールも自動で含まれる）
+          const out = {};
+          for (const k of Object.keys(DEFAULT_KEYBINDS)) out[k] = parsed[k] || DEFAULT_KEYBINDS[k];
+          return out;
         } catch (_) {
           return { ...DEFAULT_KEYBINDS };
         }
@@ -169,6 +183,14 @@ let SIM_W = 500;
       let MESH_H = 350;
       let meshGrid = new Uint8Array(MESH_W * MESH_H);
       let pgWallGrid = new Uint8Array(MESH_W * MESH_H);
+      let pgSpecialGrid = new Uint8Array(MESH_W * MESH_H); // 特殊ブロック（PG_SP参照）
+      let pgExitCache = null; // {3:[cell...], 5:[cell...]} 出口セルの一覧キャッシュ
+      let pgSpecialDirty = true; // 特殊ブロックの有無キャッシュを作り直すか
+      let pgHasSpecial = false;
+      let pgHasDespawn = false;
+      let wallPushX = new Int8Array(1);
+      let wallPushY = new Int8Array(1);
+      let wallFieldDirty = true;
 
       const TRI_STEP = 6;
       let TRI_W = 84;
@@ -255,6 +277,11 @@ let SIM_W = 500;
         MESH_H = Math.floor(SIM_H / MESH_STEP);
         meshGrid = new Uint8Array(MESH_W * MESH_H);
         pgWallGrid = new Uint8Array(MESH_W * MESH_H);
+        pgSpecialGrid = new Uint8Array(MESH_W * MESH_H);
+        invalidatePgSpecial();
+        wallPushX = new Int8Array(MESH_W * MESH_H);
+        wallPushY = new Int8Array(MESH_W * MESH_H);
+        wallFieldDirty = true;
 
         TRI_W = Math.ceil(SIM_W / TRI_STEP);
         TRI_H = Math.ceil(SIM_H / TRI_STEP);
@@ -810,7 +837,14 @@ let SIM_W = 500;
         }
       }
 
+      function invalidatePgSpecial() {
+        pgExitCache = null;
+        pgSpecialDirty = true;
+      }
+
       function drawPgBrush(grid, cx, cy, rad, val) {
+        const isWallGrid = grid === pgWallGrid;
+        if (isWallGrid) { wallFieldDirty = true; invalidatePgSpecial(); }
         const halfW = SIM_W * 0.5;
         const halfH = SIM_H * 0.5;
         const mx0 = Math.floor((cx - rad + halfW) / MESH_STEP);
@@ -827,7 +861,11 @@ let SIM_W = 500;
             if (mx < 1 || mx >= MESH_W - 1) continue;
             const wx = mx * MESH_STEP - halfW;
             const dx = wx - cx;
-            if (dx * dx + dy * dy <= rSq) grid[row + mx] = val;
+            if (dx * dx + dy * dy <= rSq) {
+              grid[row + mx] = val;
+              // 壁の描画・消去は特殊ブロックも上書きする
+              if (isWallGrid) pgSpecialGrid[row + mx] = 0;
+            }
           }
         }
       }
@@ -840,8 +878,136 @@ let SIM_W = 500;
         }
       }
 
+      // ---- デスポーン壁 / テレポートブロック ----
+      function isPgSpecialTool(toolName) {
+        return Object.prototype.hasOwnProperty.call(PG_SP_BY_TOOL, toolName);
+      }
+
+      // ブラシ円内に特殊ブロックを置く。デスポーン壁は実体の壁も兼ねる（粒子を止めて消す）。
+      // テレポートは非実体（粒子は通り抜ける）。
+      function paintPgSpecial(toolName, cx, cy, rad) {
+        const code = PG_SP_BY_TOOL[toolName];
+        if (!code) return;
+        const isDespawn = code === PG_SP.despawn;
+        const halfW = SIM_W * 0.5;
+        const halfH = SIM_H * 0.5;
+        const mx0 = Math.floor((cx - rad + halfW) / MESH_STEP);
+        const mx1 = Math.ceil((cx + rad + halfW) / MESH_STEP);
+        const my0 = Math.floor((cy - rad + halfH) / MESH_STEP);
+        const my1 = Math.ceil((cy + rad + halfH) / MESH_STEP);
+        const rSq = rad * rad;
+        for (let my = my0; my <= my1; my++) {
+          if (my < 1 || my >= MESH_H - 1) continue;
+          const dy = my * MESH_STEP - halfH - cy;
+          const row = my * MESH_W;
+          for (let mx = mx0; mx <= mx1; mx++) {
+            if (mx < 1 || mx >= MESH_W - 1) continue;
+            const dx = mx * MESH_STEP - halfW - cx;
+            if (dx * dx + dy * dy > rSq) continue;
+            pgSpecialGrid[row + mx] = code;
+            pgWallGrid[row + mx] = isDespawn ? 1 : 0;
+          }
+        }
+        wallFieldDirty = true;
+        invalidatePgSpecial();
+      }
+
+      function paintPgSpecialLine(toolName, x0, y0, x1, y1, rad) {
+        const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 3));
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          paintPgSpecial(toolName, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, rad);
+        }
+      }
+
+      function getPgExitCells(exitCode) {
+        if (!pgExitCache) {
+          pgExitCache = { [PG_SP.outA]: [], [PG_SP.outB]: [] };
+          for (let k = 0; k < pgSpecialGrid.length; k++) {
+            const v = pgSpecialGrid[k];
+            if (v === PG_SP.outA || v === PG_SP.outB) pgExitCache[v].push(k);
+          }
+        }
+        return pgExitCache[exitCode];
+      }
+
+      // 粒子 i を削除（末尾の粒子と入れ替えて詰める）
+      function removeGrainAt(i) {
+        if (pState[i] === 1 || pState[i] === 2) {
+          if (settledCount > 0) settledCount--;
+        }
+        const last = activeGrainCount - 1;
+        if (i !== last) {
+          px[i] = px[last]; py[i] = py[last];
+          vx[i] = vx[last]; vy[i] = vy[last];
+          pColor[i] = pColor[last]; pSide[i] = pSide[last];
+          pState[i] = pState[last]; pSleepTimer[i] = pSleepTimer[last];
+        }
+        activeGrainCount = last;
+      }
+
+      function wakeGrainAt(i) {
+        if (pState[i] === 1 || pState[i] === 2) {
+          if (settledCount > 0) settledCount--;
+        }
+        pState[i] = 0;
+        pSleepTimer[i] = 0;
+      }
+
+      // 粒子ごとに: デスポーン壁への接触で削除 / テレポート入口に入ったら対応する出口へ移動
+      function refreshPgSpecialFlags() {
+        pgHasSpecial = false;
+        pgHasDespawn = false;
+        for (let k = 0; k < pgSpecialGrid.length; k++) {
+          const v = pgSpecialGrid[k];
+          if (v !== 0) pgHasSpecial = true;
+          if (v === PG_SP.despawn) { pgHasDespawn = true; break; }
+        }
+        pgSpecialDirty = false;
+      }
+
+      function processPgSpecialBlocks() {
+        if (pgSpecialDirty) refreshPgSpecialFlags();
+        if (!pgHasSpecial) return; // 特殊ブロックが無ければ何もしない（通常時の負荷ゼロ）
+        const halfW = SIM_W * 0.5;
+        const halfH = SIM_H * 0.5;
+        const before = activeGrainCount;
+        for (let i = activeGrainCount - 1; i >= 0; i--) {
+          const mx = ((px[i] + halfW) / MESH_STEP) | 0;
+          const my = ((py[i] + halfH) / MESH_STEP) | 0;
+          if (mx < 0 || mx >= MESH_W || my < 0 || my >= MESH_H) continue;
+          const sp = pgSpecialGrid[my * MESH_W + mx];
+
+          if (sp === PG_SP.inA || sp === PG_SP.inB) {
+            const exits = getPgExitCells(sp === PG_SP.inA ? PG_SP.outA : PG_SP.outB);
+            if (!exits.length) continue;
+            const k = exits[(Math.random() * exits.length) | 0];
+            const ex = (k % MESH_W) * MESH_STEP - halfW + MESH_STEP * 0.5;
+            const ey = ((k / MESH_W) | 0) * MESH_STEP - halfH + MESH_STEP * 0.5;
+            px[i] = ex + (Math.random() - 0.5) * 0.5;
+            py[i] = ey + (Math.random() - 0.5) * 0.5;
+            wakeGrainAt(i);
+            continue;
+          }
+
+          // 接触判定は周囲3x3セル（壁の押し出し処理より前に検出するため）
+          let touching = false;
+          if (pgHasDespawn) for (let oy = -1; oy <= 1 && !touching; oy++) {
+            const yy = my + oy;
+            if (yy < 1 || yy >= MESH_H - 1) continue;
+            for (let ox = -1; ox <= 1; ox++) {
+              const xx = mx + ox;
+              if (xx < 1 || xx >= MESH_W - 1) continue;
+              if (pgSpecialGrid[yy * MESH_W + xx] === PG_SP.despawn) { touching = true; break; }
+            }
+          }
+          if (touching) removeGrainAt(i);
+        }
+        if (activeGrainCount !== before) updateCountUI();
+      }
+
       function initPlaygroundStarterWalls() {
-        pgWallGrid.fill(0);
+        pgWallGrid.fill(0); pgSpecialGrid.fill(0); invalidatePgSpecial(); wallFieldDirty = true;
         const w = PG_HALF_W * 0.7;
         drawPgLine(-w, -80, -25, -20, 6);
         drawPgLine(w, -30, 25, 30, 6);
@@ -854,6 +1020,37 @@ let SIM_W = 500;
         return h['initSnowStarterWalls'].apply(null, arguments);
       }
 
+
+
+      function rebuildWallPushField() {
+        if (wallPushX.length !== MESH_W * MESH_H) {
+          wallPushX = new Int8Array(MESH_W * MESH_H);
+          wallPushY = new Int8Array(MESH_W * MESH_H);
+        }
+        wallPushX.fill(0);
+        wallPushY.fill(0);
+        for (let my = 1; my < MESH_H - 1; my++) {
+          const row = my * MESH_W;
+          for (let mx = 1; mx < MESH_W - 1; mx++) {
+            const id = row + mx;
+            if (pgWallGrid[id] !== 1) continue;
+            let sx = 0, sy = 0;
+            for (let oy = -1; oy <= 1; oy++) {
+              for (let ox = -1; ox <= 1; ox++) {
+                if (ox === 0 && oy === 0) continue;
+                if (pgWallGrid[(my + oy) * MESH_W + (mx + ox)] === 0) {
+                  sx += ox; sy += oy;
+                }
+              }
+            }
+            if (sx === 0 && sy === 0) sy = -1;
+            const len = Math.hypot(sx, sy) || 1;
+            wallPushX[id] = (sx / len * 127) | 0;
+            wallPushY[id] = (sy / len * 127) | 0;
+          }
+        }
+        wallFieldDirty = false;
+      }
 
       function wakeInRadius(cx, cy, rad) {
         if (settledCount === 0) return;
@@ -1054,12 +1251,30 @@ let SIM_W = 500;
               if (y < -by) { y = -by; if (vy_i < 0) vy_i = -vy_i * restitution; vx_i *= (1 - friction * 0.4); }
               else if (y > by) { y = by; if (vy_i > 0) vy_i = -vy_i * restitution; vx_i *= (1 - friction * 0.4); }
 
-              const wmx = Math.floor((x + halfW) / MESH_STEP);
-              const wmy = Math.floor((y + halfH) / MESH_STEP);
-              if (wmx >= 1 && wmx < MESH_W - 1 && wmy >= 1 && wmy < MESH_H - 1 && pgWallGrid[wmy * MESH_W + wmx] === 1) {
-                x -= gDirX * (MESH_STEP * 1.1);
-                y -= gDirY * (MESH_STEP * 1.1);
-                vx_i *= 0.35; vy_i *= 0.35;
+              // 壁: 近傍の空き方向へ押し出し（貫通対策・複数回）
+              // 壁: 事前計算押し出し場で O(1)
+              if (wallFieldDirty) rebuildWallPushField();
+              for (let pass = 0; pass < 2; pass++) {
+                const wmx = (x + halfW) / MESH_STEP | 0;
+                const wmy = (y + halfH) / MESH_STEP | 0;
+                if (wmx < 0 || wmx >= MESH_W || wmy < 0 || wmy >= MESH_H) break;
+                const wid = wmy * MESH_W + wmx;
+                if (pgWallGrid[wid] !== 1) break;
+                let nx = wallPushX[wid] / 127;
+                let ny = wallPushY[wid] / 127;
+                nx -= gDirX * 0.2;
+                ny -= gDirY * 0.2;
+                const len = Math.hypot(nx, ny) || 1;
+                nx /= len; ny /= len;
+                x += nx * MESH_STEP;
+                y += ny * MESH_STEP;
+                const vn = vx_i * nx + vy_i * ny;
+                if (vn < 0) {
+                  vx_i -= (1 + restitution * 0.55) * vn * nx;
+                  vy_i -= (1 + restitution * 0.55) * vn * ny;
+                }
+                vx_i *= (1 - friction * 0.2);
+                vy_i *= (1 - friction * 0.2);
               }
             }
 
@@ -1126,14 +1341,20 @@ let SIM_W = 500;
             }
 
             const fricFactor = friction * 0.35;
-            const solverIters = strictMode ? 3 : 2;
+            const solverIters = strictMode ? 2 : 1;
             const sepFactor = 0.5;
-            const maxCellChecks = strictMode ? 1000000 : 18;
+            // 無制限粒数でも近傍上限で O(近傍) に閉じる（厳密も上限付き）
+            // 近傍セル探索の上限（非厳密は少なめ＝軽量）
+            const maxCellChecks = strictMode ? 40 : 6;
+            // 非厳密: 粒子を COLLIDE_SLICES 分割し、フレームごとに1組だけ衝突解決（軽量化）
+            const phase = physicsFrame % COLLIDE_SLICES;
 
             for (let iter = 0; iter < solverIters; iter++) {
               const doVelocity = (iter === 0);
               for (let i = 0; i < activeGrainCount; i++) {
                 if (pState[i] !== 0) continue;
+                // 非厳密はフレームごとに半分だけ衝突解決（負荷 ~1/2）
+                if (!strictMode && (i % COLLIDE_SLICES) !== phase) continue;
                 let cx = Math.floor((px[i] + halfW) * invCell) + 1;
                 let cy = Math.floor((py[i] + halfH) * invCell) + 1;
                 if (cx < 1) cx = 1; else if (cx >= gridCols - 1) cx = gridCols - 2;
@@ -1199,20 +1420,26 @@ let SIM_W = 500;
               else if (px[i] < -bx) px[i] = -bx;
             }
 
+            // 定着: 砂時計は従来どおり。PG は床に「貼り付き」すぎないよう厳しめ
             const canSettleZone = (simMode === 'hourglass') ? (py[i] * upSign > 16) : true;
-            if (sub === substeps - 1 && canSettleZone) {
+            if (sub === subCount - 1 && canSettleZone) {
               const spSq = vx[i] * vx[i] + vy[i] * vy[i];
-              if (spSq < 0.025) {
+              const settleSp = simMode === 'hourglass' ? 0.025 : 0.012;
+              if (spSq < settleSp) {
                 const nearBottom = simMode === 'hourglass'
                   ? (Math.abs(py[i]) > HALF_H - grainRadius * 3.5)
-                  : (Math.abs(py[i]) > PG_HALF_H - grainRadius * 3.5 || Math.abs(px[i]) > PG_HALF_W - grainRadius * 3.5);
+                  : (py[i] > PG_HALF_H - grainRadius * 4.5); // 床付近のみ（側面では定着しない）
                 const tBelow = getTriIndex(px[i] + gDirX * (TRI_STEP * 0.7), py[i] + gDirY * (TRI_STEP * 0.7));
                 const onMesh = (tBelow >= 0 && triOcc[tBelow] === 1);
                 if (nearBottom || onMesh) {
                   pSleepTimer[i]++;
-                  if (pSleepTimer[i] >= 12) {
+                  const need = simMode === 'hourglass' ? 12 : 22;
+                  if (pSleepTimer[i] >= need) {
+                    // PG: 粒子のまま休眠（メッシュに焼かない→床に固着して消えたように見えない）
                     pState[i] = 1; vx[i] = 0; vy[i] = 0;
-                    stampGrainToMesh(px[i], py[i], pColor[i]);
+                    if (simMode === 'hourglass') {
+                      stampGrainToMesh(px[i], py[i], pColor[i]);
+                    }
                     settledCount++;
                   }
                 } else { pSleepTimer[i] = 0; }
@@ -1220,6 +1447,93 @@ let SIM_W = 500;
             }
           }
         }
+        // PG: デスポーン壁・テレポート（最終壁解決より前に判定する）
+        if (simMode === 'playground') processPgSpecialBlocks();
+        // PG: 最終壁解決（押し出し場・壁内のみ）
+        if (simMode !== 'hourglass' && simMode !== 'snow') {
+          if (wallFieldDirty) rebuildWallPushField();
+          const halfW2 = SIM_W * 0.5;
+          const halfH2 = SIM_H * 0.5;
+          for (let i = 0; i < activeGrainCount; i++) {
+            if (pState[i] === 2) continue;
+            let x = px[i], y = py[i];
+            const wmx0 = (x + halfW2) / MESH_STEP | 0;
+            const wmy0 = (y + halfH2) / MESH_STEP | 0;
+            if (wmx0 < 0 || wmx0 >= MESH_W || wmy0 < 0 || wmy0 >= MESH_H) continue;
+            if (pgWallGrid[wmy0 * MESH_W + wmx0] !== 1) continue;
+            for (let pass = 0; pass < 2; pass++) {
+              const wmx = (x + halfW2) / MESH_STEP | 0;
+              const wmy = (y + halfH2) / MESH_STEP | 0;
+              if (wmx < 0 || wmx >= MESH_W || wmy < 0 || wmy >= MESH_H) break;
+              const wid = wmy * MESH_W + wmx;
+              if (pgWallGrid[wid] !== 1) break;
+              let nx = wallPushX[wid] / 127;
+              let ny = wallPushY[wid] / 127;
+              const len = Math.hypot(nx, ny) || 1;
+              nx /= len; ny /= len;
+              x += nx * MESH_STEP;
+              y += ny * MESH_STEP;
+              if (pState[i] === 1) { pState[i] = 0; pSleepTimer[i] = 0; if (settledCount > 0) settledCount--; }
+              vx[i] *= 0.55; vy[i] *= 0.55;
+            }
+            // 深く埋まった粒子: 押し出しが追いつかず壁の中で永久に動き続けるのを防ぐ。
+            // 1) 押し出し方向に最寄りの空きセルへ移す  2) 近くに無ければ凍結（pState=2・壁を消すと起きる）
+            {
+              const cx0 = ((x + halfW2) / MESH_STEP) | 0;
+              const cy0 = ((y + halfH2) / MESH_STEP) | 0;
+              if (cx0 >= 1 && cx0 < MESH_W - 1 && cy0 >= 1 && cy0 < MESH_H - 1 && pgWallGrid[cy0 * MESH_W + cx0] === 1) {
+                let found = false;
+                const wid0 = cy0 * MESH_W + cx0;
+                let dx = wallPushX[wid0], dy = wallPushY[wid0];
+                if (dx === 0 && dy === 0) dy = -127;
+                const dl = Math.hypot(dx, dy) || 1;
+                dx /= dl; dy /= dl;
+                for (let st = 1; st <= 48 && !found; st++) {
+                  const tx = x + dx * st * 0.5 * MESH_STEP;
+                  const ty = y + dy * st * 0.5 * MESH_STEP;
+                  const tmx = ((tx + halfW2) / MESH_STEP) | 0;
+                  const tmy = ((ty + halfH2) / MESH_STEP) | 0;
+                  if (tmx < 1 || tmx >= MESH_W - 1 || tmy < 1 || tmy >= MESH_H - 1) break;
+                  if (pgWallGrid[tmy * MESH_W + tmx] === 0) { x = tx; y = ty; found = true; }
+                }
+                if (!found) {
+                  // 近傍（半径6セル）を探す。ここも無ければ凍結（毎フレームの無駄な探索を防ぐ）
+                  search: for (let r = 1; r <= 6; r++) {
+                    for (let oy = -r; oy <= r; oy++) {
+                      for (let ox = -r; ox <= r; ox++) {
+                        if (Math.max(Math.abs(ox), Math.abs(oy)) !== r) continue;
+                        const tmx = cx0 + ox, tmy = cy0 + oy;
+                        if (tmx < 1 || tmx >= MESH_W - 1 || tmy < 1 || tmy >= MESH_H - 1) continue;
+                        if (pgWallGrid[tmy * MESH_W + tmx] === 0) {
+                          x = tmx * MESH_STEP - halfW2 + MESH_STEP * 0.5;
+                          y = tmy * MESH_STEP - halfH2 + MESH_STEP * 0.5;
+                          found = true;
+                          break search;
+                        }
+                      }
+                    }
+                  }
+                }
+                if (found) {
+                  vx[i] *= 0.3; vy[i] *= 0.3;
+                  if (pState[i] === 1) { pState[i] = 0; pSleepTimer[i] = 0; if (settledCount > 0) settledCount--; }
+                } else {
+                  vx[i] = 0; vy[i] = 0;
+                  if (pState[i] === 0) { pState[i] = 2; settledCount++; }
+                  px[i] = x; py[i] = y;
+                  continue;
+                }
+              }
+            }
+            const bx = PG_HALF_W - grainRadius;
+            const by = PG_HALF_H - grainRadius;
+            if (x < -bx) x = -bx; else if (x > bx) x = bx;
+            if (y < -by) y = -by; else if (y > by) y = by;
+            px[i] = x; py[i] = y;
+          }
+        }
+
+        physicsFrame++;
         stepTriangleMeshPhysics(gx, gy);
       }
 
@@ -1421,6 +1735,64 @@ let SIM_W = 500;
         }
       }
 
+
+      // ---- 壁レイヤ（画像キャッシュ）----
+      let wallLayerCanvas = null;
+      let wallLayerCtx = null;
+      let wallLayerImg = null;
+      let wallLayerBuf = null;
+      const cssColorCache = new Map();
+      let cssColorCtx = null;
+
+      // CSS色 -> ImageData と同じ並び（little-endian の Uint32 = ABGR）
+      function cssToU32(css) {
+        if (cssColorCache.has(css)) return cssColorCache.get(css);
+        if (!cssColorCtx) cssColorCtx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        cssColorCtx.clearRect(0, 0, 1, 1);
+        cssColorCtx.fillStyle = css;
+        cssColorCtx.fillRect(0, 0, 1, 1);
+        const d = cssColorCtx.getImageData(0, 0, 1, 1).data;
+        const u = ((d[3] << 24) | (d[2] << 16) | (d[1] << 8) | d[0]) >>> 0;
+        cssColorCache.set(css, u);
+        return u;
+      }
+
+      // 毎フレーム、壁・特殊ブロックを小さな画像に描き直して1回で転送する。
+      // 画素数はメッシュ分（約2.2万）のみで、描画呼び出しは1回。
+      function drawWallLayer(halfW, halfH) {
+        const wallCss = isLightTheme ? '#475569' : ((simMode === 'snow') ? '#94a3b8' : '#64748b');
+        if (!wallLayerCanvas || wallLayerCanvas.width !== MESH_W || wallLayerCanvas.height !== MESH_H) {
+          wallLayerCanvas = document.createElement('canvas');
+          wallLayerCanvas.width = MESH_W;
+          wallLayerCanvas.height = MESH_H;
+          wallLayerCtx = wallLayerCanvas.getContext('2d');
+          wallLayerImg = wallLayerCtx.createImageData(MESH_W, MESH_H);
+          wallLayerBuf = new Uint32Array(wallLayerImg.data.buffer);
+        }
+        const wallU = cssToU32(wallCss);
+        const spU = [0];
+        for (let k = 1; k < PG_SP_FILL.length; k++) spU.push(cssToU32(PG_SP_FILL[k]));
+        const buf = wallLayerBuf;
+        const wg = pgWallGrid;
+        const sg = pgSpecialGrid;
+        for (let my = 0; my < MESH_H; my++) {
+          const row = my * MESH_W;
+          const edgeRow = my < 1 || my >= MESH_H - 1;
+          for (let mx = 0; mx < MESH_W; mx++) {
+            const id = row + mx;
+            if (edgeRow || mx < 1 || mx >= MESH_W - 1) { buf[id] = 0; continue; }
+            const sp = sg[id];
+            if (sp !== 0) buf[id] = spU[sp];
+            else buf[id] = wg[id] === 1 ? wallU : 0;
+          }
+        }
+        wallLayerCtx.putImageData(wallLayerImg, 0, 0);
+        const prevSmoothing = ctx.imageSmoothingEnabled;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(wallLayerCanvas, -halfW, -halfH, MESH_W * MESH_STEP, MESH_H * MESH_STEP);
+        ctx.imageSmoothingEnabled = prevSmoothing;
+      }
+
       function render() {
         const halfW = SIM_W * 0.5;
         const halfH = SIM_H * 0.5;
@@ -1530,13 +1902,8 @@ let SIM_W = 500;
         }
 
         if (simMode !== 'hourglass') {
-          ctx.fillStyle = isLightTheme ? '#475569' : ((simMode === 'snow') ? '#94a3b8' : '#64748b');
-          for (let my = 1; my < MESH_H - 1; my++) {
-            const row = my * MESH_W;
-            for (let mx = 1; mx < MESH_W - 1; mx++) {
-              if (pgWallGrid[row + mx] === 1) ctx.fillRect(mx * MESH_STEP - halfW, my * MESH_STEP - halfH, MESH_STEP, MESH_STEP);
-            }
-          }
+          // 壁は1セル1回の fillRect ではなく、小さな画像（メッシュ1セル=1px）にして1回で転送する
+          drawWallLayer(halfW, halfH);
         }
 
         if (showMeshOverlay && settledCount > 0) {
@@ -1595,11 +1962,13 @@ let SIM_W = 500;
         }
 
         if (simMode !== 'hourglass' && (isPgHover || isPgPointerDown)) {
-          const rad = (pgTool === 'wall') ? pgBrushRadius * 0.6 : pgBrushRadius;
+          const isSpecial = isPgSpecialTool(pgTool);
+          const rad = (pgTool === 'wall' || isSpecial) ? pgBrushRadius * 0.6 : pgBrushRadius;
           ctx.save();
           ctx.beginPath();
           ctx.arc(pgPointerX, pgPointerY, rad, 0, Math.PI * 2);
-          ctx.strokeStyle = pgTool === 'erase' ? 'rgba(248, 113, 113, 0.8)' : 'rgba(251, 191, 36, 0.75)';
+          ctx.strokeStyle = pgTool === 'erase' ? 'rgba(248, 113, 113, 0.8)'
+            : isSpecial ? 'rgba(232, 121, 249, 0.85)' : 'rgba(251, 191, 36, 0.75)';
           ctx.lineWidth = 1.6;
           ctx.stroke();
           ctx.restore();
@@ -1615,7 +1984,8 @@ let SIM_W = 500;
 
       function resizeCanvas() {
         const rect = canvasWrap.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        // 描画解像度の上限（高DPI画面で画素数が増えて重くなるのを防ぐ）
+        const dpr = Math.min(window.devicePixelRatio || 1, RENDER_DPR_CAP);
         canvas.width = Math.max(100, Math.floor(rect.width * dpr));
         canvas.height = Math.max(100, Math.floor(rect.height * dpr));
         if (window.SimGPU && window.SimGPU.available) {
@@ -1736,6 +2106,8 @@ let SIM_W = 500;
         S.stepTriangleMeshPhysics = stepTriangleMeshPhysics;
         S.drawPgLine = drawPgLine;
         S.drawPgBrush = drawPgBrush;
+        S.isPgSpecialTool = isPgSpecialTool;
+        S.paintPgSpecial = paintPgSpecial;
         S.ensureCapacity = ensureCapacity;
         S.updateCountUI = updateCountUI;
         S.playModeInteractionSound = playModeInteractionSound;
@@ -2090,6 +2462,9 @@ let SIM_W = 500;
             } else if (pgTool === 'erase') {
               drawPgBrush(pgWallGrid, pt.x, pt.y, pgBrushRadius, 0);
               wakeInRadius(pt.x, pt.y, pgBrushRadius + 8);
+            } else if (isPgSpecialTool(pgTool) && simMode === 'playground') {
+              paintPgSpecialLine(pgTool, pgPointerX, pgPointerY, pt.x, pt.y, pgBrushRadius * 0.6);
+              wakeInRadius(pt.x, pt.y, pgBrushRadius * 0.8);
             }
           }
           pgPointerX = pt.x; pgPointerY = pt.y;
@@ -2180,6 +2555,11 @@ let SIM_W = 500;
           if (planarMode) setPlanarMode(false);
           initSnowStarterWalls();
         }
+
+        // 特殊ブロック行はプレイグラウンドだけ表示。他モードでは通常ツールに戻す
+        const pgSpecialRow = document.getElementById('pg-tools-special');
+        if (pgSpecialRow) pgSpecialRow.classList.toggle('hidden', simMode !== 'playground');
+        if (simMode !== 'playground' && isPgSpecialTool(pgTool)) selectPgTool('pour');
 
         updateGyroAndPlanarUI();
         if (simMode !== 'muda') initParticles();
@@ -2373,14 +2753,21 @@ let SIM_W = 500;
 
       async function setGyroEnabled(nextState) {
         if (nextState) {
-          if (!window.isSecureContext && location.hostname !== 'localhost') {
-            alert('ジャイロは HTTPS でのみ使えます。');
-            return;
-          }
-          const ok = await requestGyroPermissions();
-          if (!ok) {
-            alert('センサーの使用が許可されませんでした。\n設定 → Safari → モーションと方向へのアクセス を確認してください。');
-            return;
+          // 権限 API がある環境 (主に iOS) だけ許可ダイアログ。
+          // HTTP でも orientation イベントが来る端末はあるので、ここでは遮断しない。
+          const needsPerm =
+            (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') ||
+            (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function');
+          if (needsPerm) {
+            if (!window.isSecureContext) {
+              alert('この端末ではジャイロの許可に HTTPS が必要です。\nhttps:// で開くか、GitHub Pages / 独自ドメインの URL を使ってください。');
+              return;
+            }
+            const ok = await requestGyroPermissions();
+            if (!ok) {
+              alert('センサーの使用が許可されませんでした。\n端末のブラウザ設定で「動作と方向」へのアクセスを許可してください。');
+              return;
+            }
           }
           gyroEnabled = true;
           if (gyroSensorMode === 'none') gyroSensorMode = 'both';
@@ -2545,6 +2932,15 @@ let SIM_W = 500;
 
       document.getElementById('slider-wind').addEventListener('input', (e) => { snowWind = parseFloat(e.target.value); });
       document.getElementById('slider-snowrate').addEventListener('input', (e) => { snowRate = parseInt(e.target.value, 10); });
+      // 演算精度（サブステップ）: 以前は配線されていなかったため追加。下げると軽くなる
+      const sliderSubsteps = document.getElementById('slider-substeps');
+      if (sliderSubsteps) {
+        sliderSubsteps.addEventListener('input', (e) => {
+          substeps = parseInt(e.target.value, 10) || 1;
+          const lbl = document.getElementById('val-substeps');
+          if (lbl) lbl.textContent = `${substeps} 回`;
+        });
+      }
       document.getElementById('slider-brush').addEventListener('input', (e) => {
         pgBrushRadius = parseInt(e.target.value, 10);
         document.getElementById('val-brush').textContent = `${pgBrushRadius}px`;
@@ -2576,7 +2972,7 @@ let SIM_W = 500;
       });
 
       document.getElementById('btn-pg-clear-wall').addEventListener('click', () => {
-        pgWallGrid.fill(0);
+        pgWallGrid.fill(0); pgSpecialGrid.fill(0); invalidatePgSpecial(); wallFieldDirty = true;
         wakeAllGrains();
       });
 
