@@ -28,10 +28,18 @@ precision mediump float;
 in vec4 v_color;
 out vec4 outColor;
 uniform float u_alpha;
+uniform float u_halo;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float d = dot(p, p);
   if (d > 1.0) discard;
+  if (u_halo > 0.5) {
+    // CPU のグロー（放射グラデーション 0.16 → 0.04 → 0）と同じ減衰
+    float r = sqrt(d);
+    float ha = r < 0.5 ? mix(0.16, 0.04, r * 2.0) : mix(0.04, 0.0, (r - 0.5) * 2.0);
+    outColor = vec4(v_color.rgb, ha);
+    return;
+  }
   float a = smoothstep(1.0, 0.5, d);
   outColor = vec4(v_color.rgb, v_color.a * a * u_alpha);
 }
@@ -232,6 +240,7 @@ void main() { outColor = vec4(0.0); }
         this.uRes = loc(gl, drawProg, 'u_res');
         this.uPointScale = loc(gl, drawProg, 'u_pointScale');
         this.uAlpha = loc(gl, drawProg, 'u_alpha');
+        this.uHalo = loc(gl, drawProg, 'u_halo');
         this.available = true;
         this.physicsEnabled = true;
         this.ensureCapacity(8192);
@@ -449,7 +458,7 @@ void main() { outColor = vec4(0.0); }
       gl.bufferData(gl.ARRAY_BUFFER, this.colCPU.subarray(0, count * 4), gl.DYNAMIC_DRAW);
     },
 
-    _drawPoints(count, pointSize, alpha = 1, clear = true) {
+    _drawPoints(count, pointSize, alpha = 1, clear = true, halo = 0) {
       const gl = this.gl;
       const idx = this.readIdx;
       gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -461,6 +470,7 @@ void main() { outColor = vec4(0.0); }
       gl.uniform2f(this.uRes, this.canvas.width, this.canvas.height);
       gl.uniform1f(this.uPointScale, pointSize);
       gl.uniform1f(this.uAlpha, alpha);
+      gl.uniform1f(this.uHalo, halo);
 
       gl.bindVertexArray(this.drawVao || null);
       // 手動バインド（drawVao 簡略）
@@ -605,7 +615,8 @@ void main() { outColor = vec4(0.0); }
       const glowPx = (opts && opts.glow) ? opts.glow * dpr : 0;
       const coreSize = Math.max(2, avgR * 2.0);
       if (glowPx > 0) {
-        this._drawPoints(n, coreSize + glowPx * 1.5, 0.07, true);
+        // 粒子ごとの半径 + グロー半径の光輪（CPU の放射グラデーションと同じ見た目）
+        this._drawPoints(n, coreSize + glowPx * 2, 1, true, 1);
         this._drawPoints(n, coreSize, 1, false);
       } else {
         this._drawPoints(n, coreSize, 1, true);
