@@ -2118,6 +2118,8 @@ let SIM_W = 500;
         bindScalar('mudaFrames', () => mudaFrames, v => { mudaFrames = v; });
         bindScalar('mudaRecolorTheme', () => mudaRecolorTheme, v => { mudaRecolorTheme = v; });
         bindScalar('mudaLastSound', () => mudaLastSound, v => { mudaLastSound = v; });
+        bindScalar('audioCtx', () => audioCtx, v => { audioCtx = v; });
+        bindRef('mudaSoundHistory', () => mudaSoundHistory, v => { mudaSoundHistory = v; });
         bindScalar('mudaDebugOn', () => mudaDebugOn, v => { mudaDebugOn = v; });
         bindScalar('isLightTheme', () => isLightTheme, v => { isLightTheme = v; });
         bindScalar('soundEnabled', () => soundEnabled, v => { soundEnabled = v; });

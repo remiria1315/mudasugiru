@@ -27,12 +27,13 @@ void main() {
 precision mediump float;
 in vec4 v_color;
 out vec4 outColor;
+uniform float u_alpha;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float d = dot(p, p);
   if (d > 1.0) discard;
   float a = smoothstep(1.0, 0.5, d);
-  outColor = vec4(v_color.rgb, v_color.a * a);
+  outColor = vec4(v_color.rgb, v_color.a * a * u_alpha);
 }
 `;
 
@@ -230,6 +231,7 @@ void main() { outColor = vec4(0.0); }
         this.tf = tf;
         this.uRes = loc(gl, drawProg, 'u_res');
         this.uPointScale = loc(gl, drawProg, 'u_pointScale');
+        this.uAlpha = loc(gl, drawProg, 'u_alpha');
         this.available = true;
         this.physicsEnabled = true;
         this.ensureCapacity(8192);
@@ -447,15 +449,18 @@ void main() { outColor = vec4(0.0); }
       gl.bufferData(gl.ARRAY_BUFFER, this.colCPU.subarray(0, count * 4), gl.DYNAMIC_DRAW);
     },
 
-    _drawPoints(count, pointSize) {
+    _drawPoints(count, pointSize, alpha = 1, clear = true) {
       const gl = this.gl;
       const idx = this.readIdx;
       gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (clear) {
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
       gl.useProgram(this.drawProg);
       gl.uniform2f(this.uRes, this.canvas.width, this.canvas.height);
       gl.uniform1f(this.uPointScale, pointSize);
+      gl.uniform1f(this.uAlpha, alpha);
 
       gl.bindVertexArray(this.drawVao || null);
       // 手動バインド（drawVao 簡略）
@@ -596,7 +601,15 @@ void main() { outColor = vec4(0.0); }
         sumR += Math.max(0.1, baseR + curSpeed / 512);
       }
       const avgR = (sumR / n) * dpr;
-      this._drawPoints(n, Math.max(2, avgR * 2.0));
+      // グロー: 大きく薄い光の輪を先に描き、その上に粒子本体を描く
+      const glowPx = (opts && opts.glow) ? opts.glow * dpr : 0;
+      const coreSize = Math.max(2, avgR * 2.0);
+      if (glowPx > 0) {
+        this._drawPoints(n, coreSize + glowPx * 2.5, 0.22, true);
+        this._drawPoints(n, coreSize, 1, false);
+      } else {
+        this._drawPoints(n, coreSize, 1, true);
+      }
       return this.canvas;
     },
 

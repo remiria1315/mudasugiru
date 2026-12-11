@@ -69,6 +69,30 @@ function mudaInit() {
         if (window.SimGPU) window.SimGPU.markMudaDirty();
       
       }
+const MUDA_GLOW_CACHE = new Map();
+function mudaGlowSprite(h, s, l, radius) {
+  // 色・半径を粗く量子化してスプライトを使い回す（毎フレーム生成しない）
+  const hh = Math.round(h / 8) * 8, ss = Math.round(s / 10) * 10, ll = Math.round(l / 8) * 8;
+  const rr = Math.max(4, Math.round(radius / 3) * 3);
+  const key = hh + '|' + ss + '|' + ll + '|' + rr;
+  let c = MUDA_GLOW_CACHE.get(key);
+  if (c) return c;
+  if (MUDA_GLOW_CACHE.size > 1500) MUDA_GLOW_CACHE.clear();
+  radius = rr;
+  const size = Math.max(2, radius * 2);
+  c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(radius, radius, 0, radius, radius, radius);
+  grd.addColorStop(0, `hsla(${hh}, ${ss}%, ${ll}%, 0.35)`);
+  grd.addColorStop(0.5, `hsla(${hh}, ${ss}%, ${ll}%, 0.12)`);
+  grd.addColorStop(1, `hsla(${hh}, ${ss}%, ${ll}%, 0)`);
+  g.fillStyle = grd;
+  g.fillRect(0, 0, size, size);
+  MUDA_GLOW_CACHE.set(key, c);
+  return c;
+}
+
 function mudaPlayBounce(speed) {
         const S = window.Sim;
 
@@ -157,6 +181,7 @@ function mudaFrame(now) {
             gx: gAcc.x,
             gy: gAcc.y,
             swirl: S.MUDA.swirl,
+            glow: S.MUDA.glow,
             radius: 180,
           });
           if (layer) {
@@ -205,8 +230,8 @@ function mudaFrame(now) {
           if (S.MUDA.collision && pLen > 1) {
             mudaResolveCollision(pLen, baseR);
           }
-          // CPU 描画
-          S.ctx.shadowBlur = S.MUDA.glow;
+          // CPU 描画（グローは shadowBlur ではなく事前生成のスプライトを合成して軽くする）
+          const glowR = S.MUDA.glow;
           for (let i = 0; i < pLen; i++) {
             const p = S.mudaP[i];
             const curSpeed = Math.hypot(p.vx, p.vy) * 60;
@@ -218,8 +243,12 @@ function mudaFrame(now) {
             const hslS = l === 0 || l === 200 ? 0 : (currentS * currentV) / (l <= 100 ? l : 200 - l);
             const hslL = Math.min(100, l / 2 + (S.isLightTheme ? 0 : 10));
             const colorStr = `hsl(${currentH}, ${hslS}%, ${hslL}%)`;
+            if (glowR > 0) {
+              const sprite = mudaGlowSprite(currentH, hslS, hslL, currentR + glowR);
+              const half = sprite.width / 2;
+              S.ctx.drawImage(sprite, p.x - half, p.y - half);
+            }
             S.ctx.fillStyle = colorStr;
-            S.ctx.shadowColor = colorStr;
             S.ctx.beginPath();
             S.ctx.arc(p.x, p.y, currentR, 0, 6.283);
             S.ctx.fill();
@@ -239,10 +268,17 @@ function mudaFrame(now) {
               const d = Math.sqrt(distSq);
               const ratio = 1 - d / maxDist;
               const hue = (1 - ratio) * 240;
+              const lw = minW + ratio * widthRange;
+              if (S.MUDA.glow > 0) {
+                S.ctx.strokeStyle = `hsla(${hue}, 90%, 62%, ${ratio * 0.18})`;
+                S.ctx.lineWidth = lw + S.MUDA.glow * 0.6;
+                S.ctx.beginPath();
+                S.ctx.moveTo(e.a.x, e.a.y);
+                S.ctx.lineTo(e.b.x, e.b.y);
+                S.ctx.stroke();
+              }
               S.ctx.strokeStyle = `hsla(${hue}, 90%, 62%, ${ratio * (S.isLightTheme ? 0.6 : 0.95)})`;
-              S.ctx.shadowColor = `hsl(${hue}, 80%, 60%)`;
-              S.ctx.shadowBlur = S.MUDA.glow;
-              S.ctx.lineWidth = minW + ratio * widthRange;
+              S.ctx.lineWidth = lw;
               S.ctx.beginPath();
               S.ctx.moveTo(e.a.x, e.a.y);
               S.ctx.lineTo(e.b.x, e.b.y);
