@@ -84,8 +84,8 @@ function mudaGlowSprite(h, s, l, radius) {
   c.width = c.height = size;
   const g = c.getContext('2d');
   const grd = g.createRadialGradient(radius, radius, 0, radius, radius, radius);
-  grd.addColorStop(0, `hsla(${hh}, ${ss}%, ${ll}%, 0.35)`);
-  grd.addColorStop(0.5, `hsla(${hh}, ${ss}%, ${ll}%, 0.12)`);
+  grd.addColorStop(0, `hsla(${hh}, ${ss}%, ${ll}%, 0.16)`);
+  grd.addColorStop(0.5, `hsla(${hh}, ${ss}%, ${ll}%, 0.04)`);
   grd.addColorStop(1, `hsla(${hh}, ${ss}%, ${ll}%, 0)`);
   g.fillStyle = grd;
   g.fillRect(0, 0, size, size);
@@ -270,8 +270,8 @@ function mudaFrame(now) {
               const hue = (1 - ratio) * 240;
               const lw = minW + ratio * widthRange;
               if (S.MUDA.glow > 0) {
-                S.ctx.strokeStyle = `hsla(${hue}, 90%, 62%, ${ratio * 0.18})`;
-                S.ctx.lineWidth = lw + S.MUDA.glow * 0.6;
+                S.ctx.strokeStyle = `hsla(${hue}, 90%, 62%, ${ratio * 0.05})`;
+                S.ctx.lineWidth = lw + S.MUDA.glow * 0.3;
                 S.ctx.beginPath();
                 S.ctx.moveTo(e.a.x, e.a.y);
                 S.ctx.lineTo(e.b.x, e.b.y);

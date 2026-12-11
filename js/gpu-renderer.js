@@ -605,7 +605,7 @@ void main() { outColor = vec4(0.0); }
       const glowPx = (opts && opts.glow) ? opts.glow * dpr : 0;
       const coreSize = Math.max(2, avgR * 2.0);
       if (glowPx > 0) {
-        this._drawPoints(n, coreSize + glowPx * 2.5, 0.22, true);
+        this._drawPoints(n, coreSize + glowPx * 1.5, 0.07, true);
         this._drawPoints(n, coreSize, 1, false);
       } else {
         this._drawPoints(n, coreSize, 1, true);
