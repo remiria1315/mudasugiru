@@ -29,15 +29,15 @@ in vec4 v_color;
 out vec4 outColor;
 uniform float u_alpha;
 uniform float u_halo;
+uniform sampler2D u_tex;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float d = dot(p, p);
   if (d > 1.0) discard;
   if (u_halo > 0.5) {
-    // CPU のグロー（放射グラデーション 0.16 → 0.04 → 0）と同じ減衰
-    float r = sqrt(d);
-    float ha = r < 0.5 ? mix(0.16, 0.04, r * 2.0) : mix(0.04, 0.0, (r - 0.5) * 2.0);
-    outColor = vec4(v_color.rgb, ha);
+    // CPU で生成したブラー用テクスチャを表示（境目が出ないよう線形補間でなめらかに減衰）
+    float ta = texture(u_tex, gl_PointCoord).a;
+    outColor = vec4(v_color.rgb, ta * u_alpha);
     return;
   }
   float a = smoothstep(1.0, 0.5, d);
@@ -241,6 +241,8 @@ void main() { outColor = vec4(0.0); }
         this.uPointScale = loc(gl, drawProg, 'u_pointScale');
         this.uAlpha = loc(gl, drawProg, 'u_alpha');
         this.uHalo = loc(gl, drawProg, 'u_halo');
+        this.uTex = loc(gl, drawProg, 'u_tex');
+        this._initGlowTexture(gl);
         this.available = true;
         this.physicsEnabled = true;
         this.ensureCapacity(8192);
@@ -458,6 +460,29 @@ void main() { outColor = vec4(0.0); }
       gl.bufferData(gl.ARRAY_BUFFER, this.colCPU.subarray(0, count * 4), gl.DYNAMIC_DRAW);
     },
 
+    _initGlowTexture(gl) {
+      // ブラー専用テクスチャを CPU で生成してアップロード（ガウス風の減衰）
+      const N = 64;
+      const c = document.createElement('canvas');
+      c.width = c.height = N;
+      const g = c.getContext('2d');
+      const grd = g.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2);
+      const stops = [[0, 1], [0.15, 0.85], [0.3, 0.62], [0.45, 0.38], [0.6, 0.2], [0.75, 0.09], [0.9, 0.03], [1, 0]];
+      for (const [t, a] of stops) grd.addColorStop(t, `rgba(255,255,255,${a})`);
+      g.fillStyle = grd;
+      g.fillRect(0, 0, N, N);
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.glowTex = tex;
+      gl.useProgram(this.drawProg);
+      gl.uniform1i(this.uTex, 0);
+    },
+
     _drawPoints(count, pointSize, alpha = 1, clear = true, halo = 0) {
       const gl = this.gl;
       const idx = this.readIdx;
@@ -471,6 +496,8 @@ void main() { outColor = vec4(0.0); }
       gl.uniform1f(this.uPointScale, pointSize);
       gl.uniform1f(this.uAlpha, alpha);
       gl.uniform1f(this.uHalo, halo);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.glowTex);
 
       gl.bindVertexArray(this.drawVao || null);
       // 手動バインド（drawVao 簡略）
@@ -616,7 +643,7 @@ void main() { outColor = vec4(0.0); }
       const coreSize = Math.max(2, avgR * 2.0);
       if (glowPx > 0) {
         // 粒子ごとの半径 + グロー半径の光輪（CPU の放射グラデーションと同じ見た目）
-        this._drawPoints(n, coreSize + glowPx * 2, 1, true, 1);
+        this._drawPoints(n, coreSize + glowPx * 2, 0.16, true, 1);
         this._drawPoints(n, coreSize, 1, false);
       } else {
         this._drawPoints(n, coreSize, 1, true);
