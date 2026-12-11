@@ -363,3 +363,29 @@ body.light-theme .m-circle {
   opacity: 0.7;
   letter-spacing: 0.02em;
 }
+
+/* ===== keyano（ピアノ）モードのテーマ ===== */
+body.light-theme #keyano-panel {
+  background: linear-gradient(to bottom, #ffffff, #f8fafc) !important;
+  color: #0f172a;
+}
+body:not(.light-theme) #keyano-panel {
+  background:
+    radial-gradient(ellipse at 50% -10%, rgba(76, 194, 255, 0.1), transparent 55%),
+    linear-gradient(to bottom, #161a24, #0b0d13) !important;
+  color: #e5e7eb;
+}
+body.light-theme #keyano-panel .kp-ink { color: #0f172a; }
+body.light-theme #keyano-panel .kp-sub { color: #475569; }
+body.light-theme #keyano-panel .kp-box {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+body.light-theme #keyano-panel .kp-kb { background: rgba(15, 23, 42, 0.05); }
+body:not(.light-theme) #keyano-panel .kp-ink { color: #e5e7eb; }
+body:not(.light-theme) #keyano-panel .kp-sub { color: #94a3b8; }
+body:not(.light-theme) #keyano-panel .kp-box {
+  background: rgba(15, 23, 42, 0.5);
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+body:not(.light-theme) #keyano-panel .kp-kb { background: rgba(255, 255, 255, 0.06); }

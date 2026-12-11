@@ -129,10 +129,11 @@
       const st = { held: [false,false,false,false], cur: null, map: defaultMap(s), scale: SCALE_NAMES[0], transpose: 0 };
       sets.push(st);
       const box = document.createElement("div");
+      box.className = "kp-box";
       box.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px;border:0.5px solid var(--border);border-radius:12px;width:340px;max-width:100%;box-sizing:border-box;";
       const head = document.createElement("div");
       head.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;";
-      head.innerHTML = "<div style='font-size:15px;font-weight:500;color:var(--text-primary);'>セット " + (s + 1) + "</div>";
+      head.innerHTML = "<div style='font-size:15px;font-weight:500;'>セット " + (s + 1) + "</div>";
       const sel = document.createElement("select");
       SCALE_NAMES.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; sel.appendChild(o); });
       sel.addEventListener("change", e => { st.scale = e.target.value; rebuildKb(st); show(st); });
@@ -144,7 +145,8 @@
       });
       head.appendChild(sel);
       const trl = document.createElement("label");
-      trl.style.cssText = "font-size:13px;color:var(--text-secondary);";
+      trl.style.cssText = "font-size:13px;";
+      trl.className = "kp-sub";
       trl.textContent = "移調（半音） ";
       trl.appendChild(tr);
       head.appendChild(trl);
@@ -165,18 +167,21 @@
       box.appendChild(pads);
       const bin = document.createElement("div");
       bin.className = "kp-bin";
-      bin.style.cssText = "font-family:var(--font-mono);font-size:13px;color:var(--text-secondary);";
+      bin.style.cssText = "font-family:var(--font-mono);font-size:13px;";
+      bin.className = "kp-sub";
       box.appendChild(bin);
       const note = document.createElement("div");
       note.className = "kp-note";
-      note.style.cssText = "font-size:26px;font-weight:500;min-height:34px;color:var(--text-primary);";
+      note.style.cssText = "font-size:26px;font-weight:500;min-height:34px;";
+      note.className = "kp-ink";
       box.appendChild(note);
       const kb = document.createElement("div");
       kb.className = "kp-kb";
-      kb.style.cssText = "display:flex;gap:3px;padding:6px;background:var(--bg-neutral);border-radius:12px;overflow-x:auto;max-width:100%;box-sizing:border-box;";
+      kb.style.cssText = "display:flex;gap:3px;padding:6px;border-radius:12px;overflow-x:auto;max-width:100%;box-sizing:border-box;";
       box.appendChild(kb);
       const mapRow = document.createElement("div");
-      mapRow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;justify-content:center;font-size:12px;color:var(--text-secondary);";
+      mapRow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;justify-content:center;font-size:12px;";
+      mapRow.className = "kp-sub";
       for (let k = 0; k < KEYS_PER_SET; k++) {
         const l = document.createElement("label");
         l.textContent = "キー" + (k + 1) + " ";
