@@ -168,12 +168,12 @@
       const bin = document.createElement("div");
       bin.className = "kp-bin";
       bin.style.cssText = "font-family:var(--font-mono);font-size:13px;";
-      bin.className = "kp-sub";
+      bin.className = "kp-bin kp-sub";
       box.appendChild(bin);
       const note = document.createElement("div");
       note.className = "kp-note";
       note.style.cssText = "font-size:26px;font-weight:500;min-height:34px;";
-      note.className = "kp-ink";
+      note.className = "kp-note kp-ink";
       box.appendChild(note);
       const kb = document.createElement("div");
       kb.className = "kp-kb";
