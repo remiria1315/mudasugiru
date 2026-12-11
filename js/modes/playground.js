@@ -81,6 +81,11 @@ function applyPlaygroundTool() {
             }
           }
           S.playModeInteractionSound(520, 0.04);
+        } else if (S.pgTool === 'dot' && S.simMode === 'playground') {
+          // 点（丸）を千鳥状に置く
+          S.paintPgDots(S.pgPointerX, S.pgPointerY, S.pgBrushRadius);
+          S.wakeInRadius(S.pgPointerX, S.pgPointerY, S.pgBrushRadius + 4);
+          S.playModeInteractionSound(600, 0.04);
         } else if (S.isPgSpecialTool(S.pgTool) && S.simMode === 'playground') {
           // デスポーン壁 / テレポート入口・出口
           S.paintPgSpecial(S.pgTool, S.pgPointerX, S.pgPointerY, S.pgBrushRadius * 0.6);

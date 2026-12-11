@@ -89,7 +89,7 @@ let SIM_W = 500;
       const KEYBIND_STORAGE_KEY = 'sim_pg_tool_keybinds_v1';
       const DEFAULT_KEYBINDS = {
         pour: '1', hand: '2', wall: '3', erase: '4', stir: '5', magnet: '6',
-        despawn: '7', tpAIn: '8', tpAOut: '9', tpBIn: '0', tpBOut: '-'
+        despawn: '7', tpAIn: '8', tpAOut: '9', tpBIn: '0', tpBOut: '-', dot: 'q'
       };
       // 特殊ブロック: 0=なし 1=デスポーン壁 2=A入口 3=A出口 4=B入口 5=B出口
       const PG_SP = { none: 0, despawn: 1, inA: 2, outA: 3, inB: 4, outB: 5 };
@@ -910,6 +910,36 @@ let SIM_W = 500;
         }
         wallFieldDirty = true;
         invalidatePgSpecial();
+      }
+
+      // 点（丸）を千鳥状に置く。格子はワールド座標に固定するので、同じ場所を何度なぞっても重ならない。
+      //   # # # #
+      //    # # # #
+      //   # # # #
+      const PG_DOT = { radius: 4, dx: 14, dy: 12 };
+      function paintPgDots(cx, cy, rad) {
+        const { radius, dx, dy } = PG_DOT;
+        const jMin = Math.floor((cy - rad) / dy), jMax = Math.ceil((cy + rad) / dy);
+        const rSq = rad * rad;
+        for (let j = jMin; j <= jMax; j++) {
+          const y = j * dy;
+          const offset = (j & 1) ? dx * 0.5 : 0;
+          const kMin = Math.floor((cx - rad - offset) / dx), kMax = Math.ceil((cx + rad - offset) / dx);
+          for (let k = kMin; k <= kMax; k++) {
+            const x = k * dx + offset;
+            const ddx = x - cx, ddy = y - cy;
+            if (ddx * ddx + ddy * ddy > rSq) continue;
+            drawPgBrush(pgWallGrid, x, y, radius, 1);
+          }
+        }
+      }
+
+      function paintPgDotsLine(x0, y0, x1, y1, rad) {
+        const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 4));
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          paintPgDots(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, rad);
+        }
       }
 
       function paintPgSpecialLine(toolName, x0, y0, x1, y1, rad) {
@@ -2108,6 +2138,7 @@ let SIM_W = 500;
         S.drawPgBrush = drawPgBrush;
         S.isPgSpecialTool = isPgSpecialTool;
         S.paintPgSpecial = paintPgSpecial;
+        S.paintPgDots = paintPgDots;
         S.ensureCapacity = ensureCapacity;
         S.updateCountUI = updateCountUI;
         S.playModeInteractionSound = playModeInteractionSound;
@@ -2462,6 +2493,9 @@ let SIM_W = 500;
             } else if (pgTool === 'erase') {
               drawPgBrush(pgWallGrid, pt.x, pt.y, pgBrushRadius, 0);
               wakeInRadius(pt.x, pt.y, pgBrushRadius + 8);
+            } else if (pgTool === 'dot' && simMode === 'playground') {
+              paintPgDotsLine(pgPointerX, pgPointerY, pt.x, pt.y, pgBrushRadius);
+              wakeInRadius(pt.x, pt.y, pgBrushRadius + 4);
             } else if (isPgSpecialTool(pgTool) && simMode === 'playground') {
               paintPgSpecialLine(pgTool, pgPointerX, pgPointerY, pt.x, pt.y, pgBrushRadius * 0.6);
               wakeInRadius(pt.x, pt.y, pgBrushRadius * 0.8);
