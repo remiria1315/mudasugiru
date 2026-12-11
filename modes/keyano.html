@@ -1,0 +1,12 @@
+<!-- keyano モード：4キーのピアノセット。#keyano-panel の表示切替は js/modes/keyano.js が行う -->
+<div id="keyano-panel" class="hidden fixed inset-0 z-[5] overflow-y-auto pt-20 pb-24 px-3 bg-gradient-to-b from-[#10141f] to-[#07090e]">
+  <div style="display:flex;flex-direction:column;align-items:center;gap:16px;padding:1rem 0;">
+    <div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:center;align-items:center;font-size:14px;color:var(--text-secondary);">
+      <label>セットの数 <input id="kp-numSets" type="number" min="1" max="4" value="1" style="width:64px;"></label>
+      <button id="kp-saveBtn" type="button">設定を保存</button>
+      <button id="kp-loadBtn" type="button">設定を読み込み</button>
+      <span id="kp-saveMsg" style="min-height:18px;"></span>
+    </div>
+    <div id="kp-sets" style="display:flex;flex-direction:row;flex-wrap:wrap;gap:16px;width:100%;justify-content:center;align-items:flex-start;"></div>
+  </div>
+</div>

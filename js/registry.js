@@ -38,6 +38,14 @@ window.MODES = {
     buttonId: 'mode-hourglass',
     activeClass: 'px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500/25 text-amber-200 border border-amber-500/50 transition cursor-pointer',
   },
+  keyano: {
+    id: 'keyano',
+    label: 'ピアノ',
+    html: 'modes/keyano.html',
+    module: 'js/modes/keyano.js',
+    buttonId: 'mode-keyano',
+    activeClass: 'px-3 py-1.5 rounded-full text-xs font-semibold bg-violet-500/25 text-violet-200 border border-violet-400/60 transition cursor-pointer',
+  },
 };
 
 window.MODE_IDLE_BTN_CLASS =
