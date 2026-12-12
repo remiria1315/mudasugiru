@@ -688,11 +688,17 @@
   }
 
   // ---------- 初期化 ----------
-  $("kp-numSets").addEventListener("change", e => {
-    let v = parseInt(e.target.value, 10);
-    if (isNaN(v)) v = 1;
+  // 数値入力は blur 時に change が出るため、入力中に即反映する。
+  // 変更がない値では再構築しない（再構築すると押そうとしたボタンが消えるため）。
+  function onNumSetsInput(e) {
+    const raw = parseInt(e.target.value, 10);
+    if (isNaN(raw)) return;
+    const v = Math.min(MAX_SETS, Math.max(1, raw));
+    if (v === numSets) return;
     setNumSets(v);
-  });
+  }
+  $("kp-numSets").addEventListener("input", onNumSetsInput);
+  $("kp-numSets").addEventListener("change", onNumSetsInput);
   $("kp-saveBtn").addEventListener("click", saveSettings);
   $("kp-loadBtn").addEventListener("click", () => loadSettings(false));
 
