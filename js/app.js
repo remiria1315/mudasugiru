@@ -2524,6 +2524,31 @@ let SIM_W = 500;
       const pgToolbar = document.getElementById('pg-toolbar');
       const hourglassHud = document.getElementById('hourglass-hud');
 
+      // ---------- モードごとの設定の登録（保存は js/settings.js） ----------
+      if (window.ModeSettings) {
+        ModeSettings.register('playground', [
+          { key: 'brush', el: 'slider-brush', default: 16, get: () => pgBrushRadius, set: v => { pgBrushRadius = Number(v) || 16; } },
+        ]);
+        ModeSettings.register('snow', [
+          { key: 'wind', el: 'slider-wind', default: 0.2, get: () => snowWind, set: v => { snowWind = Number(v) || 0; } },
+          { key: 'rate', el: 'slider-snowrate', default: 8, get: () => snowRate, set: v => { snowRate = parseInt(v, 10) || 0; } },
+        ]);
+        ModeSettings.register('hourglass', [
+          { key: 'style', default: 'practical', get: () => hourglassStyle, set: v => { hourglassStyle = v === 'play' ? 'play' : 'practical'; } },
+          { key: 'duration', el: 'slider-duration', default: 60, get: () => hourglassDurationSec, set: v => { hourglassDurationSec = Math.max(5, Number(v) || 60); } },
+          { key: 'sand', default: 15000, get: () => grainCount, set: v => { grainCount = parseInt(v, 10) || 15000; } },
+          { key: 'material', default: 'iron', get: () => currentMat, set: v => { currentMat = (typeof MATERIALS !== 'undefined' && MATERIALS[v]) ? v : 'iron'; } },
+          { key: 'size', el: 'slider-size', default: 1.2, get: () => grainRadius, set: v => { grainRadius = Number(v) || 1.2; } },
+          { key: 'neck', el: 'slider-neck', default: 6, get: () => neckHalfW, set: v => { neckHalfW = Number(v) || 6; } },
+          { key: 'gravity', el: 'slider-gravity', default: 1.2, get: () => gravityG, set: v => { gravityG = Number(v) || 1.2; } },
+          { key: 'substeps', el: 'slider-substeps', default: 2, get: () => substeps, set: v => { substeps = parseInt(v, 10) || 2; } },
+        ]);
+        // 設定項目を触ったら、いま開いているモードの値を保存する
+        const persistCurrent = () => setTimeout(() => ModeSettings.persist(simMode), 0);
+        document.addEventListener('input', persistCurrent, true);
+        document.addEventListener('click', persistCurrent, true);
+      }
+
       function setMode(nextMode) {
         refreshSim();
         if (!window.MODES || !window.MODES[nextMode]) {
@@ -2531,7 +2556,9 @@ let SIM_W = 500;
           return;
         }
         const prevMode = simMode;
+        if (window.ModeSettings) ModeSettings.persist(prevMode);
         simMode = nextMode;
+        if (window.ModeSettings) ModeSettings.apply(simMode);
         listeningTool = null;
         renderKeybindBadges();
 
