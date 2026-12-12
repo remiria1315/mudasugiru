@@ -378,18 +378,16 @@
     return { entries, steps };
   }
 
-  const BOTTOM_BAR_GAP = 72; // 下部の反転/リセットバーの分（パネルの下余白と揃える）
-  // 楽譜欄を「今画面のどこにあるか」から下端までの残りいっぱいに広げる（スクロールに合わせて更新）
+  // 楽譜欄の高さはパネルの大きさだけで決める（スクロール位置に依存させると、スクロールのたびに伸びてしまう）
+  const SCORE_TOP_GAP = 90;   // 上部のヘッダー分
+  const SCORE_BOTTOM_GAP = 72; // 下部の反転/リセットバー分
   function sizeScoreViews() {
     const panel = $("keyano-panel");
     if (!panel || panel.classList.contains("hidden")) return;
-    const pr = panel.getBoundingClientRect();
+    const h = Math.max(260, panel.clientHeight - SCORE_TOP_GAP - SCORE_BOTTOM_GAP) + "px";
     sets.forEach(st => {
       const v = st.score && st.score.el && st.score.el.view;
-      if (!v) return;
-      const visTop = Math.max(90, v.getBoundingClientRect().top - pr.top);
-      const avail = panel.clientHeight - visTop - BOTTOM_BAR_GAP;
-      v.style.height = Math.max(260, Math.floor(avail)) + "px";
+      if (v) v.style.height = h;
     });
   }
 
@@ -779,7 +777,6 @@
   window.addEventListener("resize", sizeLaneCanvases);
 
   window.addEventListener("resize", sizeScoreViews);
-  $("keyano-panel").addEventListener("scroll", sizeScoreViews, { passive: true });
   window.ModeHandlers.keyano = {
     id: "keyano",
     enter() {
