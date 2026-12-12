@@ -317,12 +317,16 @@ function mudaResolveCollision(pLen, baseR) {
         const minDist = Math.max(1.5, baseR * 2.0);
         const minDistSq = minDist * minDist;
         let bounceHits = 0;
+        // 粒子が一か所に集まると1セルに全粒子が入り O(n²) になって極端に重くなるため、
+        // 1粒子あたりの比較回数に上限を設ける（集まった粒子同士の重なりは次フレーム以降に解消される）
+        const MAX_NEIGH = 40;
         for (let i = 0; i < pLen; i++) {
           const a = S.mudaP[i];
           let cx = (a.x / cell) | 0;
           let cy = (a.y / cell) | 0;
           if (cx < 0) cx = 0; else if (cx >= cols) cx = cols - 1;
           if (cy < 0) cy = 0; else if (cy >= rows) cy = rows - 1;
+          let checks = 0;
           for (let oy = -1; oy <= 1; oy++) {
             const ny = cy + oy;
             if (ny < 0 || ny >= rows) continue;
@@ -330,7 +334,8 @@ function mudaResolveCollision(pLen, baseR) {
               const nx = cx + ox;
               if (nx < 0 || nx >= cols) continue;
               let j = head[ny * cols + nx];
-              while (j !== -1) {
+              while (j !== -1 && checks < MAX_NEIGH) {
+                checks++;
                 if (j > i) {
                   const b = S.mudaP[j];
                   let dx = b.x - a.x;
