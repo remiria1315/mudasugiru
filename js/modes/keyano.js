@@ -484,7 +484,8 @@
     if (!row) return;
     row.style.background = "rgba(255,255,255,0.16)";
     if (st.score.auto) {
-      el.view.scrollTop = row.offsetTop - (el.view.clientHeight - row.offsetHeight) / 2;
+      const top = row.offsetTop - (el.view.clientHeight - row.offsetHeight) / 2;
+      el.view.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
     }
   }
 
@@ -503,6 +504,7 @@
     stopScoreSet(st);
     if (parsed.error) { st.score.el.msg.textContent = parsed.error; return; }
     if (!parsed.steps.length) { st.score.el.msg.textContent = "音符がありません"; return; }
+    if (st.score.auto) st.score.el.box.scrollIntoView({ block: "nearest", behavior: "smooth" });
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
     if (ctx.state === "suspended") ctx.resume();
     const bpm = Math.min(300, Math.max(30, Number(st.score.bpm) || 120));
