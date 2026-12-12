@@ -411,7 +411,7 @@
 
     const view = document.createElement("div");
     view.className = "kp-view";
-    view.style.cssText = "position:relative;height:150px;overflow-y:auto;scroll-behavior:smooth;border-radius:8px;background:#0f1218;border:1px solid #334155;padding:6px;box-sizing:border-box;";
+    view.style.cssText = "position:relative;height:150px;overflow-y:auto;scroll-behavior:smooth;border-radius:8px;padding:6px;box-sizing:border-box;";
     box.appendChild(view);
 
     const ta = document.createElement("textarea");
@@ -454,21 +454,21 @@
     parsed.entries.forEach(en => {
       if (en.sep) {
         const sep = document.createElement("div");
-        sep.style.cssText = "border-top:1px dashed #475569;margin:6px 4px;";
+        sep.className = "kp-sep";
         el.view.appendChild(sep);
         return;
       }
       const row = document.createElement("div");
       row.dataset.step = en.step;
-      row.style.cssText = "display:flex;gap:6px;align-items:center;padding:3px 6px;border-radius:6px;font-family:var(--font-mono);font-size:13px;color:#e5e7eb;";
+      row.className = "kp-row";
       const num = document.createElement("span");
-      num.style.cssText = "width:26px;text-align:right;color:#94a3b8;";
+      num.className = "kp-num";
       num.textContent = en.step + 1;
       row.appendChild(num);
       en.bits.forEach((b, k) => {
         const cell = document.createElement("span");
-        cell.style.cssText = "display:inline-block;width:22px;height:22px;border-radius:6px;text-align:center;line-height:22px;font-weight:600;" +
-          (b ? "background:" + LANE_COLORS[k] + ";color:" + PAD_TEXT[k] + ";" : "background:#1e2430;color:#475569;");
+        cell.className = "kp-cell" + (b ? "" : " kp-off");
+        if (b) cell.style.cssText = "background:" + LANE_COLORS[k] + ";color:" + PAD_TEXT[k] + ";";
         cell.textContent = b ? "#" : "_";
         row.appendChild(cell);
       });
@@ -479,13 +479,18 @@
   function highlightStep(st, i) {
     const el = st.score.el;
     if (!el) return;
-    el.view.querySelectorAll("[data-step]").forEach(r => { r.style.background = ""; });
+    el.view.querySelectorAll("[data-step]").forEach(r => { r.classList.remove("kp-hl"); });
     const row = el.view.querySelector('[data-step="' + i + '"]');
     if (!row) return;
-    row.style.background = "rgba(255,255,255,0.16)";
+    row.classList.add("kp-hl");
     if (st.score.auto) {
-      const top = row.offsetTop - (el.view.clientHeight - row.offsetHeight) / 2;
-      el.view.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      // 現在の行を上端寄せにして、次の行が見える位置までスクロール
+      const next = el.view.querySelector('[data-step="' + (i + 1) + '"]') || row;
+      const bottom = next.offsetTop + next.offsetHeight;
+      const top = row.offsetTop - 6;
+      if (bottom > el.view.scrollTop + el.view.clientHeight || row.offsetTop < el.view.scrollTop) {
+        el.view.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      }
     }
   }
 
@@ -495,7 +500,7 @@
     st.score.timers.forEach(clearTimeout);
     st.score.timers = [];
     const el = st.score.el;
-    if (el) el.view.querySelectorAll("[data-step]").forEach(r => { r.style.background = ""; });
+    if (el) el.view.querySelectorAll("[data-step]").forEach(r => { r.classList.remove("kp-hl"); });
     if (msg && el) el.msg.textContent = msg;
   }
 

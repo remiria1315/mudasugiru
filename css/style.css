@@ -410,3 +410,22 @@ body:not(.light-theme) #keyano-panel select,
 body:not(.light-theme) #keyano-panel input[type=number],
 body:not(.light-theme) #keyano-panel input[type=text] { background: #0f1218; color: #f1f5f9; border-color: #64748b; }
 body:not(.light-theme) #keyano-panel .kp-kb { background: rgba(255, 255, 255, 0.1); }
+
+/* 楽譜の行（テーマ別） */
+#keyano-panel .kp-row { display:flex; gap:6px; align-items:center; padding:3px 6px; border-radius:6px; font-family:var(--font-mono); font-size:13px; }
+#keyano-panel .kp-num { width:26px; text-align:right; }
+#keyano-panel .kp-cell { display:inline-block; width:22px; height:22px; border-radius:6px; text-align:center; line-height:22px; font-weight:600; }
+#keyano-panel .kp-sep { border-top:1px dashed; margin:6px 4px; opacity:.5; }
+body.light-theme #keyano-panel .kp-row { color:#0b1220; }
+body.light-theme #keyano-panel .kp-num { color:#475569; }
+body.light-theme #keyano-panel .kp-off { background:rgba(15,23,42,.10); color:#64748b; }
+body.light-theme #keyano-panel .kp-sep { border-color:rgba(15,23,42,.4); }
+body.light-theme #keyano-panel .kp-hl { background:rgba(124,58,237,.18); }
+body:not(.light-theme) #keyano-panel .kp-row { color:#f8fafc; }
+body:not(.light-theme) #keyano-panel .kp-num { color:#cbd5e1; }
+body:not(.light-theme) #keyano-panel .kp-off { background:#1e2430; color:#64748b; }
+body:not(.light-theme) #keyano-panel .kp-sep { border-color:#64748b; }
+body:not(.light-theme) #keyano-panel .kp-hl { background:rgba(255,255,255,.16); }
+#keyano-panel .kp-view { border:1px solid; }
+body.light-theme #keyano-panel .kp-view { background:#ffffff; border-color:rgba(15,23,42,.35); }
+body:not(.light-theme) #keyano-panel .kp-view { background:#0f1218; border-color:#334155; }
