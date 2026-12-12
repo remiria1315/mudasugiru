@@ -245,6 +245,7 @@
       refreshLabels(st);
       show(st);
       renderScoreView(st);
+      setCursor(st, st.score.cursor || 0); // 読み込み直後から現在行（次に弾く行）を表示
     }
     layoutLaneView();
     sizeScoreViews();
@@ -474,6 +475,7 @@
     el.bpm.value = st.score.bpm;
     el.auto.checked = st.score.auto;
     renderScoreView(st);
+    setCursor(st, st.score.cursor || 0);
   }
 
   function renderScoreView(st) {
@@ -547,12 +549,17 @@
     if (!row) return;
     row.classList.add("kp-hl");
     if (st.score.auto) {
-      // 現在の行を上端寄せにして、次の行が見える位置までスクロール
-      const next = el.view.querySelector('[data-step="' + (i + 1) + '"]') || row;
-      const bottom = next.offsetTop + next.offsetHeight;
-      const top = row.offsetTop - 6;
-      if (bottom > el.view.scrollTop + el.view.clientHeight || row.offsetTop < el.view.scrollTop) {
-        el.view.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      // 行が画面の外なら、楽譜欄とパネル全体を一緒にスクロールして行を見せる
+      row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      // パネル全体（ルート）も、行が上下の余白の内側に来るまでスクロールする
+      const panel = $("keyano-panel");
+      if (panel && !panel.classList.contains("hidden")) {
+        const pr = panel.getBoundingClientRect();
+        const rr = row.getBoundingClientRect();
+        const bottomLimit = pr.bottom - SCORE_BOTTOM_GAP;
+        const topLimit = pr.top + 16;
+        if (rr.bottom > bottomLimit) panel.scrollBy({ top: rr.bottom - bottomLimit, behavior: "smooth" });
+        else if (rr.top < topLimit) panel.scrollBy({ top: rr.top - topLimit, behavior: "smooth" });
       }
     }
   }
