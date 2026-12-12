@@ -33,12 +33,22 @@
   const BASE = 261.63;
   const KEYS_PER_SET = 4;
   const MAX_SETS = 4;
+  const LANE_COLORS = ["#c94a3c", "#4470cc", "#e0b84f", "#4f9a5a"];
+  const KB_WHITE = 14;
+  const KB_BASE = 60;
+  const WHITE_PCS = [0, 2, 4, 5, 7, 9, 11];
+  const WHITE_IDX = { 0: 0, 2: 1, 4: 2, 5: 3, 7: 4, 9: 5, 11: 6 };
+  const BLACK_LEFT = { 1: 0, 3: 1, 6: 3, 8: 4, 10: 5 };
   const STORAGE_KEY = "fourKeyPianoSettings";
 
   let numSets = 1;
   let ctx = null;
   let sets = [];
   let active = false;
+  let laneBlocks = [[], [], [], []];
+  let laneRaf = 0;
+  const laneKbEl = () => document.getElementById("kp-lane-kb");
+  const laneCvEl = () => document.getElementById("kp-lane-cv");
 
   const $ = (id) => document.getElementById(id);
 
@@ -158,6 +168,7 @@
       box.appendChild(head);
 
       const pads = document.createElement("div");
+      pads.className = "kp-pads";
       pads.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;";
       for (let k = 0; k < KEYS_PER_SET; k++) {
         const b = document.createElement("button");
@@ -210,6 +221,7 @@
       refreshLabels(st);
       show(st);
     }
+    layoutLaneView();
   }
 
   function rebuildKb(st) {
@@ -274,6 +286,7 @@
     st.held[k] = true;
     st.el.querySelectorAll(".kp-pk")[k].style.transform = "translateY(6px)";
     update(st);
+    if (st === sets[0]) laneOnChange(k, true);
   }
 
   function release(st, k) {
@@ -281,9 +294,11 @@
     st.held[k] = false;
     st.el.querySelectorAll(".kp-pk")[k].style.transform = "";
     update(st);
+    if (st === sets[0]) laneOnChange(k, false);
   }
 
   function releaseAll() {
+    laneBlocks.forEach((_, k) => laneOnChange(k, false));
     sets.forEach(st => {
       st.held = [false, false, false, false];
       if (st.el) st.el.querySelectorAll(".kp-pk").forEach(b => { b.style.transform = ""; });
@@ -325,6 +340,150 @@
   buildSets();
   refreshScoreSet();
   loadSettings(true);
+
+  // ---- 1セット用のレーン表示（上：鍵盤と各キーの音、中：レーンに流れる音の帯、下：パッド） ----
+  function laneOnChange(k, down) {
+    const arr = laneBlocks[k];
+    const now = performance.now() / 1000;
+    if (down) {
+      arr.push({ s: now, e: null });
+    } else {
+      const last = arr[arr.length - 1];
+      if (last && last.e === null) last.e = now;
+    }
+  }
+
+  function layoutLaneView() {
+    const single = numSets === 1;
+    $("kp-lane-view").classList.toggle("hidden", !single);
+    sets.forEach((st, i) => {
+      if (!st.el) return;
+      st.el.querySelectorAll(".kp-pads,.kp-kb").forEach(el => {
+        el.style.display = single && i === 0 ? "none" : "";
+      });
+    });
+    sizeLaneCanvases();
+  }
+
+  function sizeLaneCanvases() {
+    const dpr = window.devicePixelRatio || 1;
+    [laneKbEl(), laneCvEl()].forEach(c => {
+      if (!c) return;
+      const r = c.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      c.width = Math.round(r.width * dpr);
+      c.height = Math.round(r.height * dpr);
+    });
+  }
+
+  function ctxOf(c) {
+    const dpr = window.devicePixelRatio || 1;
+    const ctx = c.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w: c.width / dpr, h: c.height / dpr };
+  }
+
+  function keyCenterX(midi, ww) {
+    const n = Math.min(KB_WHITE + 9, Math.max(0, midi - KB_BASE));
+    const o = Math.floor(n / 12), pc = n % 12;
+    if (pc in WHITE_IDX) return (o * 7 + WHITE_IDX[pc] + 0.5) * ww;
+    return (o * 7 + BLACK_LEFT[pc] + 1) * ww;
+  }
+
+  function drawLaneKeyboard() {
+    const c = laneKbEl();
+    if (!c || !c.width) return;
+    const { ctx, w, h } = ctxOf(c);
+    ctx.clearRect(0, 0, w, h);
+    const st = sets[0];
+    const ww = w / KB_WHITE;
+    const kH = h - 14;
+    const bw = ww * 0.62;
+    const playing = st && st.held.some(Boolean) ? KB_BASE + semisOf(st, calcIdx(st)) : null;
+    for (let i = 0; i < KB_WHITE; i++) {
+      const o = Math.floor(i / 7), pc = WHITE_PCS[i % 7];
+      ctx.fillStyle = KB_BASE + o * 12 + pc === playing ? "#9fc4ff" : "#f2f2f2";
+      ctx.fillRect(i * ww + 0.5, 0, ww - 1, kH);
+    }
+    for (let o = 0; o < 2; o++) {
+      Object.keys(BLACK_LEFT).forEach(pcStr => {
+        const pc = Number(pcStr);
+        ctx.fillStyle = KB_BASE + o * 12 + pc === playing ? "#4d7fd6" : "#222";
+        const cx = (o * 7 + BLACK_LEFT[pc] + 1) * ww;
+        ctx.fillRect(cx - bw / 2, 0, bw, kH * 0.62);
+      });
+    }
+    if (st) {
+      const weights = [1, 2, 4, scaleOf(st).length];
+      weights.forEach((idx, k) => {
+        const x = keyCenterX(KB_BASE + semisOf(st, idx), ww);
+        ctx.beginPath();
+        ctx.arc(x, h - 7, 5, 0, Math.PI * 2);
+        ctx.fillStyle = LANE_COLORS[k];
+        ctx.fill();
+        if (st.held[k]) {
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = "#ffffff";
+          ctx.stroke();
+        }
+      });
+    }
+  }
+
+  function drawLanes(now) {
+    const c = laneCvEl();
+    if (!c || !c.width) return;
+    const { ctx, w, h } = ctxOf(c);
+    ctx.clearRect(0, 0, w, h);
+    const laneW = w / 4;
+    const pps = h / 2.6; // 画面に見える秒数 ≒ 2.6秒
+    for (let k = 0; k < 4; k++) {
+      const x = k * laneW;
+      ctx.fillStyle = "#1b1c21";
+      ctx.fillRect(x + 2, 0, laneW - 4, h);
+      const arr = laneBlocks[k];
+      while (arr.length && arr[0].e !== null && now - arr[0].e > h / pps + 1) arr.shift();
+      ctx.fillStyle = LANE_COLORS[k];
+      arr.forEach(b => {
+        const end = b.e === null ? now : b.e;
+        const yb = h - (now - end) * pps;
+        const yt = h - (now - b.s) * pps;
+        const top = Math.max(0, yt), bot = Math.min(h, yb);
+        if (bot - top < 2) return;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x + 6, top, laneW - 12, bot - top, 8);
+        else ctx.rect(x + 6, top, laneW - 12, bot - top);
+        ctx.fill();
+      });
+    }
+  }
+
+  function drawLaneFrame() {
+    if (!active) return;
+    if (numSets === 1) {
+      const now = performance.now() / 1000;
+      drawLaneKeyboard();
+      drawLanes(now);
+    }
+    laneRaf = requestAnimationFrame(drawLaneFrame);
+  }
+
+  function buildLanePads() {
+    const wrap = $("kp-lane-pads");
+    for (let k = 0; k < 4; k++) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "kp-lpad";
+      b.style.cssText = "height:72px;border:none;border-radius:12px;background:" + LANE_COLORS[k] + ";touch-action:none;";
+      b.addEventListener("pointerdown", e => { e.preventDefault(); if (sets[0]) press(sets[0], k); });
+      b.addEventListener("pointerup", () => { if (sets[0]) release(sets[0], k); });
+      b.addEventListener("pointerleave", () => { if (sets[0]) release(sets[0], k); });
+      wrap.appendChild(b);
+    }
+  }
+
+  buildLanePads();
+  window.addEventListener("resize", sizeLaneCanvases);
 
   // ---- 楽譜 ----
   // 1行 = 1音。「#」はキーを押す(1)、「_」は押さない(0)。キー1〜4の順にビットの重み 1,2,4,+1オクターブ。
@@ -412,6 +571,9 @@
     id: "keyano",
     enter() {
       active = true;
+      sizeLaneCanvases();
+      cancelAnimationFrame(laneRaf);
+      laneRaf = requestAnimationFrame(drawLaneFrame);
       $("keyano-panel").classList.remove("hidden");
       const cw = $("canvas-wrap");
       if (cw) cw.style.display = "none";
@@ -420,6 +582,7 @@
     },
     exit() {
       active = false;
+      cancelAnimationFrame(laneRaf);
       stopScore();
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
