@@ -1,6 +1,6 @@
 /**
  * Mode: keyano
- * 4キーのピアノセット。セットごとにスケール選択・移調・キー割り当てを持つ。
+ * 4キーのピアノセット。セットごとにスケール・移調・キー割り当て・楽譜を持つ。
  * UI は modes/keyano.html（#keyano-panel）。キー入力はこのモードの間だけ受け付ける。
  */
 (function () {
@@ -27,19 +27,20 @@
   };
   const SCALE_NAMES = Object.keys(SCALES);
   const CHROM = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
-  const COLORS = ["#E24B4A","#378ADD","#EF9F27","#639922"];
   const LABELS = ["ビット 1","ビット 2","ビット 4","+1オクターブ"];
   const BIT_WEIGHT = [1, 2, 4];
   const BASE = 261.63;
   const KEYS_PER_SET = 4;
   const MAX_SETS = 4;
+  const STORAGE_KEY = "fourKeyPianoSettings";
   const LANE_COLORS = ["#c94a3c", "#4470cc", "#e0b84f", "#4f9a5a"];
+  const PAD_TEXT = ["#ffffff", "#ffffff", "#1a1a1a", "#ffffff"];
   const KB_WHITE = 14;
   const KB_BASE = 60;
   const WHITE_PCS = [0, 2, 4, 5, 7, 9, 11];
   const WHITE_IDX = { 0: 0, 2: 1, 4: 2, 5: 3, 7: 4, 9: 5, 11: 6 };
   const BLACK_LEFT = { 1: 0, 3: 1, 6: 3, 8: 4, 10: 5 };
-  const STORAGE_KEY = "fourKeyPianoSettings";
+  const SCORE_PLACEHOLDER = "#___\n_#__\n====\n##__";
 
   let numSets = 1;
   let ctx = null;
@@ -47,8 +48,6 @@
   let active = false;
   let laneBlocks = [[], [], [], []];
   let laneRaf = 0;
-  const laneKbEl = () => document.getElementById("kp-lane-kb");
-  const laneCvEl = () => document.getElementById("kp-lane-cv");
 
   const $ = (id) => document.getElementById(id);
 
@@ -79,12 +78,18 @@
     flash._t = setTimeout(() => { el.textContent = ""; }, 2500);
   }
 
+  // ---------- 保存 / 読み込み ----------
   function saveSettings() {
     const data = {
       numSets,
-      score: $("kp-score").value,
-      bpm: Number($("kp-bpm").value) || 120,
-      sets: sets.map(st => ({ scale: st.scale, transpose: st.transpose, map: st.map }))
+      sets: sets.map(st => ({
+        scale: st.scale,
+        transpose: st.transpose,
+        map: st.map,
+        score: st.score.text,
+        bpm: st.score.bpm,
+        auto: st.score.auto
+      }))
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -102,13 +107,16 @@
     try {
       const d = JSON.parse(raw);
       setNumSets(Number(d.numSets) || 1);
-      if (typeof d.score === "string") $("kp-score").value = d.score;
-      if (d.bpm) $("kp-bpm").value = d.bpm;
+      const legacyScore = typeof d.score === "string" ? d.score : null; // 旧形式（楽譜が1つ）
       (d.sets || []).slice(0, numSets).forEach((s, i) => {
         const st = sets[i];
         if (SCALES[s.scale]) st.scale = s.scale;
         st.transpose = Math.min(12, Math.max(-12, Number(s.transpose) || 0));
         if (Array.isArray(s.map) && s.map.length === KEYS_PER_SET) st.map = s.map.map(String);
+        if (typeof s.score === "string") st.score.text = s.score;
+        else if (i === 0 && legacyScore !== null) st.score.text = legacyScore;
+        if (s.bpm) st.score.bpm = Math.min(300, Math.max(30, Number(s.bpm) || 120));
+        if (typeof s.auto === "boolean") st.score.auto = s.auto;
         applyToUi(st);
       });
       if (!silent) flash("読み込みました");
@@ -126,29 +134,42 @@
     rebuildKb(st);
     refreshLabels(st);
     show(st);
+    syncScoreUi(st);
   }
 
   function setNumSets(v) {
     numSets = Math.min(MAX_SETS, Math.max(1, v));
     $("kp-numSets").value = numSets;
     buildSets();
-    refreshScoreSet();
   }
 
+  // ---------- セットの構築 ----------
   function buildSets() {
+    sets.forEach(st => stopScoreSet(st));
     releaseAll();
+    const prev = sets;
     const wrap = $("kp-sets");
     wrap.innerHTML = "";
     sets = [];
     for (let s = 0; s < numSets; s++) {
-      const st = { held: [false,false,false,false], cur: null, map: defaultMap(s), scale: SCALE_NAMES[0], transpose: 0 };
+      const st = {
+        held: [false,false,false,false], cur: null,
+        map: defaultMap(s), scale: SCALE_NAMES[0], transpose: 0,
+        score: { text: "", bpm: 120, auto: true, timers: [], nodes: [], el: null }
+      };
+      if (prev[s] && prev[s].score) {
+        st.score.text = prev[s].score.text;
+        st.score.bpm = prev[s].score.bpm;
+        st.score.auto = prev[s].score.auto;
+      }
       sets.push(st);
+
       const box = document.createElement("div");
-      box.className = "kp-box";
+      box.className = "kp-card";
       box.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px;border:0.5px solid var(--border);border-radius:12px;width:340px;max-width:100%;box-sizing:border-box;";
       const head = document.createElement("div");
       head.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;";
-      head.innerHTML = "<div style='font-size:15px;font-weight:500;'>セット " + (s + 1) + "</div>";
+      head.innerHTML = "<div class='kp-ink' style='font-size:15px;font-weight:500;'>セット " + (s + 1) + "</div>";
       const sel = document.createElement("select");
       SCALE_NAMES.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; sel.appendChild(o); });
       sel.addEventListener("change", e => { st.scale = e.target.value; rebuildKb(st); show(st); });
@@ -174,8 +195,8 @@
       for (let k = 0; k < KEYS_PER_SET; k++) {
         const b = document.createElement("button");
         b.className = "kp-pk";
-        b.style.cssText = "height:90px;font-size:14px;background:" + COLORS[k] + ";color:#fff;border:none;border-radius:12px;";
-        b.innerHTML = "キー" + (k + 1) + "<br><span style='font-size:12px;opacity:.9'>" + LABELS[k] + "</span><br><span class='kp-lab' style='font-size:12px;opacity:.9'></span>";
+        b.style.cssText = "height:90px;font-size:14px;background:" + LANE_COLORS[k] + ";color:" + PAD_TEXT[k] + ";border:none;border-radius:12px;";
+        b.innerHTML = "キー" + (k + 1) + "<br><span style='font-size:12px;'>" + LABELS[k] + "</span><br><span class='kp-lab' style='font-size:12px;'></span>";
         b.addEventListener("pointerdown", e => { e.preventDefault(); press(st, k); });
         b.addEventListener("pointerup", () => release(st, k));
         b.addEventListener("pointerleave", () => release(st, k));
@@ -183,23 +204,21 @@
       }
       box.appendChild(pads);
       const bin = document.createElement("div");
-      bin.className = "kp-bin";
-      bin.style.cssText = "font-family:var(--font-mono);font-size:13px;";
       bin.className = "kp-bin kp-sub";
+      bin.style.cssText = "font-family:var(--font-mono);font-size:13px;";
       box.appendChild(bin);
       const note = document.createElement("div");
-      note.className = "kp-note";
-      note.style.cssText = "font-size:26px;font-weight:500;min-height:34px;";
       note.className = "kp-note kp-ink";
+      note.style.cssText = "font-size:26px;font-weight:500;min-height:34px;";
       box.appendChild(note);
       const kb = document.createElement("div");
       kb.className = "kp-kb";
-    kb.dataset.d = "flex";
+      kb.dataset.d = "flex";
       kb.style.cssText = "display:flex;gap:3px;padding:6px;border-radius:12px;overflow-x:auto;max-width:100%;box-sizing:border-box;";
       box.appendChild(kb);
       const mapRow = document.createElement("div");
-      mapRow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;justify-content:center;font-size:12px;";
       mapRow.className = "kp-sub";
+      mapRow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;justify-content:center;font-size:12px;";
       for (let k = 0; k < KEYS_PER_SET; k++) {
         const l = document.createElement("label");
         l.textContent = "キー" + (k + 1) + " ";
@@ -214,6 +233,7 @@
         mapRow.appendChild(l);
       }
       box.appendChild(mapRow);
+      box.appendChild(buildScoreBox(st, s));
       wrap.appendChild(box);
       st.el = box;
       st.sel = sel;
@@ -222,6 +242,7 @@
       rebuildKb(st);
       refreshLabels(st);
       show(st);
+      renderScoreView(st);
     }
     layoutLaneView();
   }
@@ -232,7 +253,7 @@
     for (let n = 0; n <= maxIdx(st); n++) {
       const d = document.createElement("div");
       d.dataset.idx = n;
-      d.style.cssText = "flex:0 0 34px;height:90px;background:#fff;border:0.5px solid var(--border-strong);border-radius:0 0 6px 6px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px;font-size:10px;color:#444;box-sizing:border-box;transition:background .05s;";
+      d.style.cssText = "flex:0 0 34px;height:90px;background:#fff;border:1px solid #94a3b8;border-radius:0 0 6px 6px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px;font-size:11px;color:#1e293b;box-sizing:border-box;transition:background .05s;";
       d.textContent = nameOf(semisOf(st, n));
       kb.appendChild(d);
     }
@@ -254,10 +275,11 @@
     st.el.querySelectorAll(".kp-kb > div").forEach(d => {
       const on = anyHeld && Number(d.dataset.idx) === idx;
       d.style.background = on ? "#378ADD" : "#fff";
-      d.style.color = on ? "#fff" : "#444";
+      d.style.color = on ? "#fff" : "#1e293b";
     });
   }
 
+  // ---------- 音 ----------
   function stopNote(st) {
     if (!st.cur) return;
     const t = ctx.currentTime;
@@ -331,19 +353,193 @@
     if (hit) { e.preventDefault(); e.stopImmediatePropagation(); }
   }
 
-  $("kp-numSets").addEventListener("change", e => {
-    let v = parseInt(e.target.value, 10);
-    if (isNaN(v)) v = 1;
-    setNumSets(v);
-  });
-  $("kp-saveBtn").addEventListener("click", saveSettings);
-  $("kp-loadBtn").addEventListener("click", () => loadSettings(false));
+  // ---------- 楽譜（セットごと） ----------
+  // 1行 = 1音。「#」はキーを押す(1)、「_」は押さない(0)。キー1〜4の重みは 1,2,4,+1オクターブ。
+  // 「====」は区切り、全部「_」の行は休符。
+  function parseScore(text) {
+    const entries = [];
+    const steps = [];
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i].trim();
+      if (!l) continue;
+      if (/^=+$/.test(l)) { entries.push({ sep: true }); continue; }
+      if (!/^[#_]{4}$/.test(l)) {
+        return { error: (i + 1) + "行目は「#___」のように#と_を4文字で書いてください", entries, steps };
+      }
+      const bits = [...l].map(c => (c === "#" ? 1 : 0));
+      entries.push({ sep: false, bits, step: steps.length });
+      steps.push(bits);
+    }
+    return { entries, steps };
+  }
 
-  buildSets();
-  refreshScoreSet();
-  loadSettings(true);
+  function buildScoreBox(st, s) {
+    const box = document.createElement("div");
+    box.className = "kp-score";
+    box.style.cssText = "width:100%;display:flex;flex-direction:column;gap:6px;border-top:0.5px solid var(--border);padding-top:10px;margin-top:4px;box-sizing:border-box;";
+    const title = document.createElement("div");
+    title.className = "kp-ink";
+    title.style.cssText = "font-size:14px;font-weight:500;text-align:center;";
+    title.textContent = "楽譜（セット " + (s + 1) + "）";
+    box.appendChild(title);
 
-  // ---- 1セット用のレーン表示（上：鍵盤と各キーの音、中：レーンに流れる音の帯、下：パッド） ----
+    const ctl = document.createElement("div");
+    ctl.className = "kp-sub";
+    ctl.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;font-size:13px;";
+    const bpm = document.createElement("input");
+    bpm.type = "number"; bpm.min = 30; bpm.max = 300; bpm.style.cssText = "width:64px;";
+    const bpmL = document.createElement("label");
+    bpmL.textContent = "BPM ";
+    bpmL.appendChild(bpm);
+    const auto = document.createElement("input");
+    auto.type = "checkbox";
+    const autoL = document.createElement("label");
+    autoL.appendChild(auto);
+    autoL.appendChild(document.createTextNode(" オートスクロール"));
+    const play = document.createElement("button");
+    play.type = "button"; play.textContent = "再生";
+    const stop = document.createElement("button");
+    stop.type = "button"; stop.textContent = "停止";
+    ctl.appendChild(bpmL); ctl.appendChild(autoL); ctl.appendChild(play); ctl.appendChild(stop);
+    box.appendChild(ctl);
+
+    const msg = document.createElement("div");
+    msg.className = "kp-sub";
+    msg.style.cssText = "font-size:13px;min-height:18px;text-align:center;";
+    box.appendChild(msg);
+
+    const view = document.createElement("div");
+    view.className = "kp-view";
+    view.style.cssText = "position:relative;height:150px;overflow-y:auto;scroll-behavior:smooth;border-radius:8px;background:#0f1218;border:1px solid #334155;padding:6px;box-sizing:border-box;";
+    box.appendChild(view);
+
+    const ta = document.createElement("textarea");
+    ta.rows = 5; ta.spellcheck = false;
+    ta.placeholder = SCORE_PLACEHOLDER;
+    ta.style.cssText = "width:100%;font-family:var(--font-mono);font-size:14px;box-sizing:border-box;";
+    box.appendChild(ta);
+
+    bpm.value = st.score.bpm;
+    auto.checked = st.score.auto;
+    ta.value = st.score.text;
+    st.score.el = { box, ta, view, msg, bpm, auto };
+    ta.addEventListener("input", () => { st.score.text = ta.value; renderScoreView(st); });
+    bpm.addEventListener("change", () => {
+      st.score.bpm = Math.min(300, Math.max(30, Number(bpm.value) || 120));
+      bpm.value = st.score.bpm;
+    });
+    auto.addEventListener("change", () => { st.score.auto = auto.checked; });
+    play.addEventListener("click", () => playScoreSet(st));
+    stop.addEventListener("click", () => stopScoreSet(st, "停止しました"));
+    return box;
+  }
+
+  function syncScoreUi(st) {
+    const el = st.score.el;
+    if (!el) return;
+    el.ta.value = st.score.text;
+    el.bpm.value = st.score.bpm;
+    el.auto.checked = st.score.auto;
+    renderScoreView(st);
+  }
+
+  function renderScoreView(st) {
+    const el = st.score.el;
+    if (!el) return;
+    const parsed = parseScore(st.score.text);
+    el.view.innerHTML = "";
+    if (parsed.error) el.msg.textContent = parsed.error;
+    else if (!st.score.nodes || !st.score.nodes.length) el.msg.textContent = "";
+    parsed.entries.forEach(en => {
+      if (en.sep) {
+        const sep = document.createElement("div");
+        sep.style.cssText = "border-top:1px dashed #475569;margin:6px 4px;";
+        el.view.appendChild(sep);
+        return;
+      }
+      const row = document.createElement("div");
+      row.dataset.step = en.step;
+      row.style.cssText = "display:flex;gap:6px;align-items:center;padding:3px 6px;border-radius:6px;font-family:var(--font-mono);font-size:13px;color:#e5e7eb;";
+      const num = document.createElement("span");
+      num.style.cssText = "width:26px;text-align:right;color:#94a3b8;";
+      num.textContent = en.step + 1;
+      row.appendChild(num);
+      en.bits.forEach((b, k) => {
+        const cell = document.createElement("span");
+        cell.style.cssText = "display:inline-block;width:22px;height:22px;border-radius:6px;text-align:center;line-height:22px;font-weight:600;" +
+          (b ? "background:" + LANE_COLORS[k] + ";color:" + PAD_TEXT[k] + ";" : "background:#1e2430;color:#475569;");
+        cell.textContent = b ? "#" : "_";
+        row.appendChild(cell);
+      });
+      el.view.appendChild(row);
+    });
+  }
+
+  function highlightStep(st, i) {
+    const el = st.score.el;
+    if (!el) return;
+    el.view.querySelectorAll("[data-step]").forEach(r => { r.style.background = ""; });
+    const row = el.view.querySelector('[data-step="' + i + '"]');
+    if (!row) return;
+    row.style.background = "rgba(255,255,255,0.16)";
+    if (st.score.auto) {
+      el.view.scrollTop = row.offsetTop - (el.view.clientHeight - row.offsetHeight) / 2;
+    }
+  }
+
+  function stopScoreSet(st, msg) {
+    st.score.nodes.forEach(o => { try { o.stop(); } catch (e) {} });
+    st.score.nodes = [];
+    st.score.timers.forEach(clearTimeout);
+    st.score.timers = [];
+    const el = st.score.el;
+    if (el) el.view.querySelectorAll("[data-step]").forEach(r => { r.style.background = ""; });
+    if (msg && el) el.msg.textContent = msg;
+  }
+
+  function playScoreSet(st) {
+    const parsed = parseScore(st.score.text);
+    stopScoreSet(st);
+    if (parsed.error) { st.score.el.msg.textContent = parsed.error; return; }
+    if (!parsed.steps.length) { st.score.el.msg.textContent = "音符がありません"; return; }
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === "suspended") ctx.resume();
+    const bpm = Math.min(300, Math.max(30, Number(st.score.bpm) || 120));
+    const dur = 60 / bpm;
+    const t0 = ctx.currentTime + 0.05;
+    const len = scaleOf(st).length;
+    parsed.steps.forEach((bits, i) => {
+      const idx = bits[0] * 1 + bits[1] * 2 + bits[2] * 4 + (bits[3] ? len : 0);
+      if (idx === 0) return; // 休符
+      const f = BASE * Math.pow(2, semisOf(st, idx) / 12);
+      const s0 = t0 + i * dur;
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "triangle";
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, s0);
+      g.gain.exponentialRampToValueAtTime(0.25, s0 + 0.01);
+      g.gain.setValueAtTime(0.25, s0 + dur * 0.8);
+      g.gain.exponentialRampToValueAtTime(0.0001, s0 + dur * 0.95);
+      o.connect(g).connect(ctx.destination);
+      o.start(s0);
+      o.stop(s0 + dur);
+      st.score.nodes.push(o);
+    });
+    const total = parsed.steps.length;
+    parsed.steps.forEach((_, i) => {
+      st.score.timers.push(setTimeout(() => {
+        highlightStep(st, i);
+        st.score.el.msg.textContent = (i + 1) + " / " + total;
+      }, i * dur * 1000));
+    });
+    st.score.timers.push(setTimeout(() => {
+      st.score.nodes = [];
+      st.score.el.msg.textContent = "再生終了";
+    }, total * dur * 1000 + 100));
+  }
+
+  // ---------- 1セット用のレーン表示 ----------
   function laneOnChange(k, down) {
     const arr = laneBlocks[k];
     const now = performance.now() / 1000;
@@ -369,7 +565,7 @@
 
   function sizeLaneCanvases() {
     const dpr = window.devicePixelRatio || 1;
-    [laneKbEl(), laneCvEl()].forEach(c => {
+    [$("kp-lane-kb"), $("kp-lane-cv")].forEach(c => {
       if (!c) return;
       const r = c.getBoundingClientRect();
       if (!r.width || !r.height) return;
@@ -380,9 +576,9 @@
 
   function ctxOf(c) {
     const dpr = window.devicePixelRatio || 1;
-    const ctx = c.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return { ctx, w: c.width / dpr, h: c.height / dpr };
+    const ctx2 = c.getContext("2d");
+    ctx2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx: ctx2, w: c.width / dpr, h: c.height / dpr };
   }
 
   function keyCenterX(midi, ww) {
@@ -393,10 +589,10 @@
   }
 
   function drawLaneKeyboard() {
-    const c = laneKbEl();
+    const c = $("kp-lane-kb");
     if (!c || !c.width) return;
-    const { ctx, w, h } = ctxOf(c);
-    ctx.clearRect(0, 0, w, h);
+    const { ctx: g, w, h } = ctxOf(c);
+    g.clearRect(0, 0, w, h);
     const st = sets[0];
     const ww = w / KB_WHITE;
     const kH = h - 14;
@@ -404,58 +600,58 @@
     const playing = st && st.held.some(Boolean) ? KB_BASE + semisOf(st, calcIdx(st)) : null;
     for (let i = 0; i < KB_WHITE; i++) {
       const o = Math.floor(i / 7), pc = WHITE_PCS[i % 7];
-      ctx.fillStyle = KB_BASE + o * 12 + pc === playing ? "#9fc4ff" : "#f2f2f2";
-      ctx.fillRect(i * ww + 0.5, 0, ww - 1, kH);
+      g.fillStyle = KB_BASE + o * 12 + pc === playing ? "#9fc4ff" : "#f2f2f2";
+      g.fillRect(i * ww + 0.5, 0, ww - 1, kH);
     }
     for (let o = 0; o < 2; o++) {
       Object.keys(BLACK_LEFT).forEach(pcStr => {
         const pc = Number(pcStr);
-        ctx.fillStyle = KB_BASE + o * 12 + pc === playing ? "#4d7fd6" : "#222";
+        g.fillStyle = KB_BASE + o * 12 + pc === playing ? "#4d7fd6" : "#222";
         const cx = (o * 7 + BLACK_LEFT[pc] + 1) * ww;
-        ctx.fillRect(cx - bw / 2, 0, bw, kH * 0.62);
+        g.fillRect(cx - bw / 2, 0, bw, kH * 0.62);
       });
     }
     if (st) {
       const weights = [1, 2, 4, scaleOf(st).length];
       weights.forEach((idx, k) => {
         const x = keyCenterX(KB_BASE + semisOf(st, idx), ww);
-        ctx.beginPath();
-        ctx.arc(x, h - 7, 5, 0, Math.PI * 2);
-        ctx.fillStyle = LANE_COLORS[k];
-        ctx.fill();
+        g.beginPath();
+        g.arc(x, h - 7, 5, 0, Math.PI * 2);
+        g.fillStyle = LANE_COLORS[k];
+        g.fill();
         if (st.held[k]) {
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = "#ffffff";
-          ctx.stroke();
+          g.lineWidth = 2;
+          g.strokeStyle = "#ffffff";
+          g.stroke();
         }
       });
     }
   }
 
   function drawLanes(now) {
-    const c = laneCvEl();
+    const c = $("kp-lane-cv");
     if (!c || !c.width) return;
-    const { ctx, w, h } = ctxOf(c);
-    ctx.clearRect(0, 0, w, h);
+    const { ctx: g, w, h } = ctxOf(c);
+    g.clearRect(0, 0, w, h);
     const laneW = w / 4;
-    const pps = h / 2.6; // 画面に見える秒数 ≒ 2.6秒
+    const pps = h / 2.6;
     for (let k = 0; k < 4; k++) {
       const x = k * laneW;
-      ctx.fillStyle = "#1b1c21";
-      ctx.fillRect(x + 2, 0, laneW - 4, h);
+      g.fillStyle = "#1b1c21";
+      g.fillRect(x + 2, 0, laneW - 4, h);
       const arr = laneBlocks[k];
       while (arr.length && arr[0].e !== null && now - arr[0].e > h / pps + 1) arr.shift();
-      ctx.fillStyle = LANE_COLORS[k];
+      g.fillStyle = LANE_COLORS[k];
       arr.forEach(b => {
         const end = b.e === null ? now : b.e;
         const yb = h - (now - end) * pps;
         const yt = h - (now - b.s) * pps;
         const top = Math.max(0, yt), bot = Math.min(h, yb);
         if (bot - top < 2) return;
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(x + 6, top, laneW - 12, bot - top, 8);
-        else ctx.rect(x + 6, top, laneW - 12, bot - top);
-        ctx.fill();
+        g.beginPath();
+        if (g.roundRect) g.roundRect(x + 6, top, laneW - 12, bot - top, 8);
+        else g.rect(x + 6, top, laneW - 12, bot - top);
+        g.fill();
       });
     }
   }
@@ -484,90 +680,19 @@
     }
   }
 
+  // ---------- 初期化 ----------
+  $("kp-numSets").addEventListener("change", e => {
+    let v = parseInt(e.target.value, 10);
+    if (isNaN(v)) v = 1;
+    setNumSets(v);
+  });
+  $("kp-saveBtn").addEventListener("click", saveSettings);
+  $("kp-loadBtn").addEventListener("click", () => loadSettings(false));
+
+  buildSets();
   buildLanePads();
+  loadSettings(true);
   window.addEventListener("resize", sizeLaneCanvases);
-
-  // ---- 楽譜 ----
-  // 1行 = 1音。「#」はキーを押す(1)、「_」は押さない(0)。キー1〜4の順にビットの重み 1,2,4,+1オクターブ。
-  // 「====」は区切りとして無視する。全部「_」の行は休符。
-  let scoreNodes = [];
-  let scoreTimers = [];
-
-  function refreshScoreSet() {
-    const sel = $("kp-scoreSet");
-    const cur = Number(sel.value) || 1;
-    sel.innerHTML = "";
-    for (let i = 1; i <= numSets; i++) {
-      const o = document.createElement("option");
-      o.value = String(i);
-      o.textContent = "セット " + i;
-      sel.appendChild(o);
-    }
-    sel.value = String(Math.min(cur, numSets));
-  }
-
-  function parseScore(text) {
-    const steps = [];
-    const lines = text.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i].trim();
-      if (!l || /^=+$/.test(l)) continue;
-      if (!/^[#_]{4}$/.test(l)) {
-        return { error: (i + 1) + "行目は「#___」のように#と_を4文字で書いてください" };
-      }
-      steps.push([...l].map(c => (c === "#" ? 1 : 0)));
-    }
-    return { steps };
-  }
-
-  function flashScore(msg) { $("kp-scoreMsg").textContent = msg; }
-
-  function stopScore(msg) {
-    scoreNodes.forEach(o => { try { o.stop(); } catch (e) {} });
-    scoreNodes = [];
-    scoreTimers.forEach(clearTimeout);
-    scoreTimers = [];
-    if (msg) flashScore(msg);
-  }
-
-  function playScore() {
-    const parsed = parseScore($("kp-score").value);
-    if (parsed.error) { stopScore(); flashScore(parsed.error); return; }
-    if (!parsed.steps.length) { stopScore(); flashScore("音符がありません"); return; }
-    stopScore();
-    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-    if (ctx.state === "suspended") ctx.resume();
-    const st = sets[(Number($("kp-scoreSet").value) || 1) - 1] || sets[0];
-    const bpm = Math.min(300, Math.max(30, Number($("kp-bpm").value) || 120));
-    const dur = 60 / bpm;
-    const t0 = ctx.currentTime + 0.05;
-    const len = scaleOf(st).length;
-    parsed.steps.forEach((bits, i) => {
-      const idx = bits[0] * 1 + bits[1] * 2 + bits[2] * 4 + (bits[3] ? len : 0);
-      if (idx === 0) return; // 休符
-      const f = BASE * Math.pow(2, semisOf(st, idx) / 12);
-      const s0 = t0 + i * dur;
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = "triangle";
-      o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, s0);
-      g.gain.exponentialRampToValueAtTime(0.25, s0 + 0.01);
-      g.gain.setValueAtTime(0.25, s0 + dur * 0.8);
-      g.gain.exponentialRampToValueAtTime(0.0001, s0 + dur * 0.95);
-      o.connect(g).connect(ctx.destination);
-      o.start(s0);
-      o.stop(s0 + dur);
-      scoreNodes.push(o);
-    });
-    const total = parsed.steps.length;
-    parsed.steps.forEach((_, i) => {
-      scoreTimers.push(setTimeout(() => flashScore((i + 1) + " / " + total), i * dur * 1000));
-    });
-    scoreTimers.push(setTimeout(() => { scoreNodes = []; flashScore("再生終了"); }, total * dur * 1000 + 100));
-  }
-
-  $("kp-play").addEventListener("click", playScore);
-  $("kp-stop").addEventListener("click", () => stopScore("停止しました"));
 
   window.ModeHandlers.keyano = {
     id: "keyano",
@@ -585,7 +710,7 @@
     exit() {
       active = false;
       cancelAnimationFrame(laneRaf);
-      stopScore();
+      sets.forEach(st => stopScoreSet(st));
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
       releaseAll();

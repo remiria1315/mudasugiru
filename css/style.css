@@ -389,3 +389,24 @@ body:not(.light-theme) #keyano-panel .kp-box {
   border-color: rgba(255, 255, 255, 0.08) !important;
 }
 body:not(.light-theme) #keyano-panel .kp-kb { background: rgba(255, 255, 255, 0.06); }
+
+/* ===== keyano コントラスト調整 ===== */
+body.light-theme #keyano-panel .kp-sub { color: #1e293b; }
+body.light-theme #keyano-panel .kp-ink { color: #0b1220; }
+body.light-theme #keyano-panel .kp-box,
+body.light-theme #keyano-panel .kp-card { border-color: rgba(15, 23, 42, 0.35) !important; }
+body.light-theme #keyano-panel .kp-score { border-top-color: rgba(15, 23, 42, 0.3) !important; }
+body.light-theme #keyano-panel textarea,
+body.light-theme #keyano-panel select,
+body.light-theme #keyano-panel input[type=number],
+body.light-theme #keyano-panel input[type=text] { background: #ffffff; color: #0b1220; border-color: #64748b; }
+body.light-theme #keyano-panel .kp-kb { background: rgba(15, 23, 42, 0.08); }
+body:not(.light-theme) #keyano-panel .kp-sub { color: #d6dee9; }
+body:not(.light-theme) #keyano-panel .kp-ink { color: #f8fafc; }
+body:not(.light-theme) #keyano-panel .kp-card { border-color: rgba(255, 255, 255, 0.22) !important; }
+body:not(.light-theme) #keyano-panel .kp-score { border-top-color: rgba(255, 255, 255, 0.2) !important; }
+body:not(.light-theme) #keyano-panel textarea,
+body:not(.light-theme) #keyano-panel select,
+body:not(.light-theme) #keyano-panel input[type=number],
+body:not(.light-theme) #keyano-panel input[type=text] { background: #0f1218; color: #f1f5f9; border-color: #64748b; }
+body:not(.light-theme) #keyano-panel .kp-kb { background: rgba(255, 255, 255, 0.1); }
