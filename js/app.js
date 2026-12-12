@@ -2746,6 +2746,13 @@ let SIM_W = 500;
       let lastOrientEventAt = 0;
       let lastMotionEventAt = 0;
 
+      // 端末座標のベクトルを、画面の回転角ぶんだけ逆に回して画面座標にする（場合分けなし）
+      function toScreenVec(x, y) {
+        const t = (screenAngleDeg() * Math.PI) / 180;
+        const c = Math.cos(t), sn = Math.sin(t);
+        return [x * c + y * sn, -x * sn + y * c];
+      }
+
       function screenAngleDeg() {
         try {
           if (screen.orientation && typeof screen.orientation.angle === 'number') {
@@ -2759,17 +2766,15 @@ let SIM_W = 500;
       function applyOrientationToSim(beta, gamma) {
         // beta: 前後 (-180..180), gamma: 左右 (-90..90)
         // 画面の向きに合わせて左右・前後を入れ替え
-        const ang = screenAngleDeg();
-        let lr = gamma; // 左右傾き deg
-        let fb = beta;  // 前後傾き deg
-        if (ang === 90) { lr = beta; fb = -gamma; }
-        else if (ang === -90 || ang === 270) { lr = -beta; fb = gamma; }
-        else if (ang === 180) { lr = -gamma; fb = -beta; }
+        // 端末の重力方向（シミュ座標: 下が+y）を、画面の回転に合わせて1式で変換
+        const bR = (beta * Math.PI) / 180, gR = (gamma * Math.PI) / 180;
+        const [sxS, syS] = toScreenVec(Math.cos(bR) * Math.sin(gR), Math.sin(bR));
+        // 砂時計用の左右・前後（傾き角 deg を画面の向きに回したもの）
+        const [lr, fb] = toScreenVec(gamma, beta);
 
         // 重力の向き（砂時計以外）。角度の制限なしで、逆さなら上向きになる
         if (simMode !== 'hourglass') {
-          const sx = Math.sin((lr * Math.PI) / 180);
-          const sy = Math.sin((fb * Math.PI) / 180);
+          const sx = sxS, sy = syS;
           const phi = Math.atan2(sx, sy);
           gyroGravX = Math.sin(phi);
           gyroGravY = Math.cos(phi);
@@ -2812,13 +2817,10 @@ let SIM_W = 500;
         lastMotionEventAt = performance.now();
         const acc = e.accelerationIncludingGravity || e.acceleration;
         if (!acc) return;
-        let ax = typeof acc.x === 'number' ? acc.x : 0;
-        let ay = typeof acc.y === 'number' ? acc.y : 0;
-        // 画面向き補正
-        const ang = screenAngleDeg();
-        if (ang === 90) { const t = ax; ax = ay; ay = -t; }
-        else if (ang === -90 || ang === 270) { const t = ax; ax = -ay; ay = t; }
-        else if (ang === 180) { ax = -ax; ay = -ay; }
+        const ax0 = typeof acc.x === 'number' ? acc.x : 0;
+        const ay0 = typeof acc.y === 'number' ? acc.y : 0;
+        // 画面向き補正（場合分けなし）
+        const [ax, ay] = toScreenVec(ax0, ay0);
         // ブラウザ差: 多くのモバイルで y 上向き正 → シミュは y 下向き正
         // 加速度計は「重力の反作用」を測るため、シミュの下向き(+y)と同じ符号で扱う
         gyroAccelX = gyroAccelX * 0.65 + (ax / 9.8) * 0.35;
