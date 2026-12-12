@@ -55,7 +55,7 @@ let SIM_W = 500;
       let planarMode = false;
       let gyroEnabled = false;
       let gyroSensorMode = 'none';
-      let gyroGravX = 0, gyroGravY = 1; // 向きから求めた画面内の重力方向（プレイグラウンド等。逆さも対応）
+      let gyroGravX = 0, gyroGravY = 1, gyroGravK = 0; // 向きから求めた画面内の重力方向と強さ（平面なら0）
       let gyroAccelX = 0;
       let gyroAccelY = 0;
       let pinchY = 0;
@@ -1218,8 +1218,8 @@ let SIM_W = 500;
         let gy = planarMode ? extraAy : (baseG * Math.cos(theta) + extraAy);
         // 向きモード（砂時計以外）: 傾き角の制限を受けず、逆さなら重力も上向きになる
         if (simMode !== 'hourglass' && !planarMode && gyroEnabled && (gyroSensorMode === 'orientation' || gyroSensorMode === 'both')) {
-          gx = baseG * gyroGravX;
-          gy = baseG * gyroGravY;
+          gx = baseG * gyroGravK * gyroGravX;
+          gy = baseG * gyroGravK * gyroGravY;
         }
 
         if (Math.abs(theta - lastWakeTheta) > 0.025) {
@@ -2764,9 +2764,13 @@ let SIM_W = 500;
 
         // 重力の向き（砂時計以外）。角度の制限なしで、逆さなら上向きになる
         if (simMode !== 'hourglass') {
-          const phi = Math.atan2(Math.sin((lr * Math.PI) / 180), Math.sin((fb * Math.PI) / 180));
+          const sx = Math.sin((lr * Math.PI) / 180);
+          const sy = Math.sin((fb * Math.PI) / 180);
+          const phi = Math.atan2(sx, sy);
           gyroGravX = Math.sin(phi);
           gyroGravY = Math.cos(phi);
+          // 平面（ほぼ水平）なら重力は0。25度以上傾けたら全力
+          gyroGravK = Math.min(1, Math.hypot(sx, sy) / Math.sin((25 * Math.PI) / 180));
         }
 
         // 角度モード: 砂時計・ワールド回転
