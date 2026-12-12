@@ -2465,7 +2465,8 @@ let SIM_W = 500;
           : Math.min(canvas.width / SIM_W, canvas.height / SIM_H);
         const sx = (e.clientX - rect.left) * dpr - canvas.width * 0.5;
         const sy = (e.clientY - rect.top) * dpr - canvas.height * 0.5;
-        const rot = planarMode ? 0 : -theta;
+        // 描画と同じ回転（砂時計だけ容器ごと回る）
+        const rot = (simMode === 'hourglass' && !planarMode) ? -theta : 0;
         const cos = Math.cos(rot);
         const sin = Math.sin(rot);
         return { x: (sx * cos - sy * sin) / scale, y: (sx * sin + sy * cos) / scale };
