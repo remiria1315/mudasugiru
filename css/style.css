@@ -432,3 +432,6 @@ body:not(.light-theme) #keyano-panel .kp-view { background:#0f1218; border-color
 
 /* 楽譜を一番下までスクロールしたとき、余白を最小限にする（下部バー分のみ） */
 #keyano-panel { padding-bottom: 72px !important; }
+
+/* 画面全体はスクロールさせない（楽譜欄の中だけスクロール） */
+#keyano-panel { overflow-y: hidden !important; }

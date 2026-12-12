@@ -379,16 +379,18 @@
     return { entries, steps };
   }
 
-  // 楽譜欄の高さはパネルの大きさだけで決める（スクロール位置に依存させると、スクロールのたびに伸びてしまう）
-  const SCORE_TOP_GAP = 90;   // 上部のヘッダー分
+  // 楽譜欄の高さ: パネル（画面）の残り全部。画面全体はスクロールしないので位置は固定
   const SCORE_BOTTOM_GAP = 72; // 下部の反転/リセットバー分
   function sizeScoreViews() {
     const panel = $("keyano-panel");
     if (!panel || panel.classList.contains("hidden")) return;
-    const h = Math.max(260, panel.clientHeight - SCORE_TOP_GAP - SCORE_BOTTOM_GAP) + "px";
+    const pr = panel.getBoundingClientRect();
     sets.forEach(st => {
       const v = st.score && st.score.el && st.score.el.view;
-      if (v) v.style.height = h;
+      if (!v) return;
+      const top = v.getBoundingClientRect().top - pr.top;
+      const h = Math.max(120, Math.floor(panel.clientHeight - top - SCORE_BOTTOM_GAP));
+      v.style.height = h + "px";
     });
   }
 
@@ -549,18 +551,10 @@
     if (!row) return;
     row.classList.add("kp-hl");
     if (st.score.auto) {
-      // 行が画面の外なら、楽譜欄とパネル全体を一緒にスクロールして行を見せる
-      row.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      // パネル全体（ルート）も、行が上下の余白の内側に来るまでスクロールする
-      const panel = $("keyano-panel");
-      if (panel && !panel.classList.contains("hidden")) {
-        const pr = panel.getBoundingClientRect();
-        const rr = row.getBoundingClientRect();
-        const bottomLimit = pr.bottom - SCORE_BOTTOM_GAP;
-        const topLimit = pr.top + 16;
-        if (rr.bottom > bottomLimit) panel.scrollBy({ top: rr.bottom - bottomLimit, behavior: "smooth" });
-        else if (rr.top < topLimit) panel.scrollBy({ top: rr.top - topLimit, behavior: "smooth" });
-      }
+      // 楽譜欄の中だけをスクロールする（画面全体は動かさない）
+      const view = el.view;
+      const top = row.offsetTop - (view.clientHeight - row.offsetHeight) / 2;
+      view.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
     }
   }
 
@@ -580,7 +574,6 @@
     stopScoreSet(st);
     if (parsed.error) { st.score.el.msg.textContent = parsed.error; return; }
     if (!parsed.steps.length) { st.score.el.msg.textContent = "音符がありません"; return; }
-    if (st.score.auto) st.score.el.box.scrollIntoView({ block: "nearest", behavior: "smooth" });
     st.score.playing = true;
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
     if (ctx.state === "suspended") ctx.resume();
