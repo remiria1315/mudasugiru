@@ -378,14 +378,17 @@
     return { entries, steps };
   }
 
-  // 楽譜欄を画面の高さいっぱいに広げる（上下の余白だけ残す）
+  // 楽譜欄を「今画面のどこにあるか」から下端までの残りいっぱいに広げる（スクロールに合わせて更新）
   function sizeScoreViews() {
     const panel = $("keyano-panel");
     if (!panel || panel.classList.contains("hidden")) return;
-    const h = Math.max(260, Math.floor(panel.clientHeight - 200)) + "px";
+    const pr = panel.getBoundingClientRect();
     sets.forEach(st => {
       const v = st.score && st.score.el && st.score.el.view;
-      if (v) v.style.height = h;
+      if (!v) return;
+      const visTop = Math.max(90, v.getBoundingClientRect().top - pr.top);
+      const avail = panel.clientHeight - visTop - 110;
+      v.style.height = Math.max(260, Math.floor(avail)) + "px";
     });
   }
 
@@ -775,6 +778,7 @@
   window.addEventListener("resize", sizeLaneCanvases);
 
   window.addEventListener("resize", sizeScoreViews);
+  $("keyano-panel").addEventListener("scroll", sizeScoreViews, { passive: true });
   window.ModeHandlers.keyano = {
     id: "keyano",
     enter() {
