@@ -72,6 +72,8 @@
   function saveSettings() {
     const data = {
       numSets,
+      score: $("kp-score").value,
+      bpm: Number($("kp-bpm").value) || 120,
       sets: sets.map(st => ({ scale: st.scale, transpose: st.transpose, map: st.map }))
     };
     try {
@@ -90,6 +92,8 @@
     try {
       const d = JSON.parse(raw);
       setNumSets(Number(d.numSets) || 1);
+      if (typeof d.score === "string") $("kp-score").value = d.score;
+      if (d.bpm) $("kp-bpm").value = d.bpm;
       (d.sets || []).slice(0, numSets).forEach((s, i) => {
         const st = sets[i];
         if (SCALES[s.scale]) st.scale = s.scale;
@@ -118,6 +122,7 @@
     numSets = Math.min(MAX_SETS, Math.max(1, v));
     $("kp-numSets").value = numSets;
     buildSets();
+    refreshScoreSet();
   }
 
   function buildSets() {
@@ -318,7 +323,90 @@
   $("kp-loadBtn").addEventListener("click", () => loadSettings(false));
 
   buildSets();
+  refreshScoreSet();
   loadSettings(true);
+
+  // ---- 楽譜 ----
+  // 1行 = 1音。「#」はキーを押す(1)、「_」は押さない(0)。キー1〜4の順にビットの重み 1,2,4,+1オクターブ。
+  // 「====」は区切りとして無視する。全部「_」の行は休符。
+  let scoreNodes = [];
+  let scoreTimers = [];
+
+  function refreshScoreSet() {
+    const sel = $("kp-scoreSet");
+    const cur = Number(sel.value) || 1;
+    sel.innerHTML = "";
+    for (let i = 1; i <= numSets; i++) {
+      const o = document.createElement("option");
+      o.value = String(i);
+      o.textContent = "セット " + i;
+      sel.appendChild(o);
+    }
+    sel.value = String(Math.min(cur, numSets));
+  }
+
+  function parseScore(text) {
+    const steps = [];
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i].trim();
+      if (!l || /^=+$/.test(l)) continue;
+      if (!/^[#_]{4}$/.test(l)) {
+        return { error: (i + 1) + "行目は「#___」のように#と_を4文字で書いてください" };
+      }
+      steps.push([...l].map(c => (c === "#" ? 1 : 0)));
+    }
+    return { steps };
+  }
+
+  function flashScore(msg) { $("kp-scoreMsg").textContent = msg; }
+
+  function stopScore(msg) {
+    scoreNodes.forEach(o => { try { o.stop(); } catch (e) {} });
+    scoreNodes = [];
+    scoreTimers.forEach(clearTimeout);
+    scoreTimers = [];
+    if (msg) flashScore(msg);
+  }
+
+  function playScore() {
+    const parsed = parseScore($("kp-score").value);
+    if (parsed.error) { stopScore(); flashScore(parsed.error); return; }
+    if (!parsed.steps.length) { stopScore(); flashScore("音符がありません"); return; }
+    stopScore();
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === "suspended") ctx.resume();
+    const st = sets[(Number($("kp-scoreSet").value) || 1) - 1] || sets[0];
+    const bpm = Math.min(300, Math.max(30, Number($("kp-bpm").value) || 120));
+    const dur = 60 / bpm;
+    const t0 = ctx.currentTime + 0.05;
+    const len = scaleOf(st).length;
+    parsed.steps.forEach((bits, i) => {
+      const idx = bits[0] * 1 + bits[1] * 2 + bits[2] * 4 + (bits[3] ? len : 0);
+      if (idx === 0) return; // 休符
+      const f = BASE * Math.pow(2, semisOf(st, idx) / 12);
+      const s0 = t0 + i * dur;
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "triangle";
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, s0);
+      g.gain.exponentialRampToValueAtTime(0.25, s0 + 0.01);
+      g.gain.setValueAtTime(0.25, s0 + dur * 0.8);
+      g.gain.exponentialRampToValueAtTime(0.0001, s0 + dur * 0.95);
+      o.connect(g).connect(ctx.destination);
+      o.start(s0);
+      o.stop(s0 + dur);
+      scoreNodes.push(o);
+    });
+    const total = parsed.steps.length;
+    parsed.steps.forEach((_, i) => {
+      scoreTimers.push(setTimeout(() => flashScore((i + 1) + " / " + total), i * dur * 1000));
+    });
+    scoreTimers.push(setTimeout(() => { scoreNodes = []; flashScore("再生終了"); }, total * dur * 1000 + 100));
+  }
+
+  $("kp-play").addEventListener("click", playScore);
+  $("kp-stop").addEventListener("click", () => stopScore("停止しました"));
 
   window.ModeHandlers.keyano = {
     id: "keyano",
@@ -332,6 +420,7 @@
     },
     exit() {
       active = false;
+      stopScore();
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
       releaseAll();

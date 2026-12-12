@@ -8,5 +8,17 @@
       <span id="kp-saveMsg" style="min-height:18px;"></span>
     </div>
     <div id="kp-sets" style="display:flex;flex-direction:row;flex-wrap:wrap;gap:16px;width:100%;justify-content:center;align-items:flex-start;"></div>
+    <div class="kp-box" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px;border:0.5px solid var(--border);border-radius:12px;width:340px;max-width:100%;box-sizing:border-box;">
+      <div class="kp-ink" style="font-size:15px;font-weight:500;">楽譜</div>
+      <div class="kp-sub" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;font-size:13px;">
+        <label>BPM <input id="kp-bpm" type="number" min="30" max="300" value="120" style="width:72px;"></label>
+        <label>セット <select id="kp-scoreSet"></select></label>
+        <button id="kp-play" type="button">再生</button>
+        <button id="kp-stop" type="button">停止</button>
+      </div>
+      <div id="kp-scoreMsg" class="kp-sub" style="font-size:13px;min-height:18px;"></div>
+      <textarea id="kp-score" rows="12" spellcheck="false" placeholder="#___&#10;_#__&#10;====&#10;##__" style="width:100%;font-family:var(--font-mono);font-size:14px;"></textarea>
+      <div class="kp-sub" style="font-size:12px;line-height:1.5;">#＝キーを押す（1）／_＝押さない（0）<br>4文字が1音（キー1=1, キー2=2, キー3=4, キー4=+1オクターブ）。<br>#___ = キー1、____ = 休符。==== は区切りで無視されます。</div>
+    </div>
   </div>
 </div>
