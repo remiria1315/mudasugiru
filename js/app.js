@@ -1891,7 +1891,8 @@ let SIM_W = 500;
         ctx.save();
         ctx.translate(w * 0.5, h * 0.5);
         ctx.scale(scale, scale);
-        ctx.rotate((planarMode && simMode !== 'snow') ? 0 : theta);
+        // 画面は回さない（ジャイロの傾きは重力の向きにだけ使う）。砂時計は容器ごと回す
+        ctx.rotate((simMode === 'hourglass' && !planarMode) ? theta : 0);
 
         if (simMode === 'hourglass') {
           ctx.beginPath();
