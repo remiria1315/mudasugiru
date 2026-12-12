@@ -197,8 +197,10 @@
         b.className = "kp-pk";
         b.style.cssText = "height:90px;font-size:14px;background:" + LANE_COLORS[k] + ";color:" + PAD_TEXT[k] + ";border:none;border-radius:12px;";
         b.innerHTML = "キー" + (k + 1) + "<br><span style='font-size:12px;'>" + LABELS[k] + "</span><br><span class='kp-lab' style='font-size:12px;'></span>";
-        b.addEventListener("pointerdown", e => { e.preventDefault(); press(st, k); });
+        b.addEventListener("pointerdown", e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} press(st, k); });
         b.addEventListener("pointerup", () => release(st, k));
+        b.addEventListener("pointercancel", () => release(st, k));
+        b.addEventListener("lostpointercapture", () => release(st, k));
         b.addEventListener("pointerleave", () => release(st, k));
         pads.appendChild(b);
       }
@@ -500,7 +502,7 @@
     const steps = parseScore(st.score.text).steps;
     if (!steps.length) return;
     let c = skipRests(steps, st.score.cursor || 0);
-    if (c < steps.length && steps[c].every((b, k) => !!b === st.held[k])) {
+    if (c < steps.length && steps[c].every((b, k) => !b || st.held[k])) {
       c = skipRests(steps, c + 1);
       setCursor(st, c);
     } else {
@@ -715,8 +717,10 @@
       b.type = "button";
       b.className = "kp-lpad";
       b.style.cssText = "height:72px;border:none;border-radius:12px;background:" + LANE_COLORS[k] + ";touch-action:none;";
-      b.addEventListener("pointerdown", e => { e.preventDefault(); if (sets[0]) press(sets[0], k); });
+      b.addEventListener("pointerdown", e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} if (sets[0]) press(sets[0], k); });
       b.addEventListener("pointerup", () => { if (sets[0]) release(sets[0], k); });
+      b.addEventListener("pointercancel", () => { if (sets[0]) release(sets[0], k); });
+      b.addEventListener("lostpointercapture", () => { if (sets[0]) release(sets[0], k); });
       b.addEventListener("pointerleave", () => { if (sets[0]) release(sets[0], k); });
       wrap.appendChild(b);
     }
@@ -734,6 +738,7 @@
   }
   $("kp-numSets").addEventListener("input", onNumSetsInput);
   $("kp-numSets").addEventListener("change", onNumSetsInput);
+  window.addEventListener("blur", () => releaseAll());
   $("kp-saveBtn").addEventListener("click", saveSettings);
   $("kp-loadBtn").addEventListener("click", () => loadSettings(false));
 
