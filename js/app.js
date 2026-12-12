@@ -1220,6 +1220,10 @@ let SIM_W = 500;
         if (simMode !== 'hourglass' && !planarMode && gyroEnabled && (gyroSensorMode === 'orientation' || gyroSensorMode === 'both')) {
           gx = baseG * gyroGravK * gyroGravX;
           gy = baseG * gyroGravK * gyroGravY;
+        } else if (simMode !== 'hourglass' && !planarMode && gyroEnabled && gyroSensorMode === 'motion') {
+          // 加速度センサーだけのとき: 基本重力は使わず、センサーの向きだけで決める（平面=0、逆さ=反転）
+          gx = baseG * gyroAccelX;
+          gy = baseG * gyroAccelY;
         }
 
         if (Math.abs(theta - lastWakeTheta) > 0.025) {
@@ -2816,8 +2820,9 @@ let SIM_W = 500;
         else if (ang === -90 || ang === 270) { const t = ax; ax = -ay; ay = t; }
         else if (ang === 180) { ax = -ax; ay = -ay; }
         // ブラウザ差: 多くのモバイルで y 上向き正 → シミュは y 下向き正
+        // 加速度計は「重力の反作用」を測るため、シミュの下向き(+y)と同じ符号で扱う
         gyroAccelX = gyroAccelX * 0.65 + (ax / 9.8) * 0.35;
-        gyroAccelY = gyroAccelY * 0.65 + (-ay / 9.8) * 0.35;
+        gyroAccelY = gyroAccelY * 0.65 + (ay / 9.8) * 0.35;
       }
 
       function attachGyroListeners() {
