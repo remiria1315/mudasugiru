@@ -169,6 +169,7 @@
 
       const pads = document.createElement("div");
       pads.className = "kp-pads";
+      pads.dataset.d = "grid";
       pads.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;";
       for (let k = 0; k < KEYS_PER_SET; k++) {
         const b = document.createElement("button");
@@ -193,6 +194,7 @@
       box.appendChild(note);
       const kb = document.createElement("div");
       kb.className = "kp-kb";
+    kb.dataset.d = "flex";
       kb.style.cssText = "display:flex;gap:3px;padding:6px;border-radius:12px;overflow-x:auto;max-width:100%;box-sizing:border-box;";
       box.appendChild(kb);
       const mapRow = document.createElement("div");
@@ -355,11 +357,11 @@
 
   function layoutLaneView() {
     const single = numSets === 1;
-    $("kp-lane-view").classList.toggle("hidden", !single);
+    $("kp-lane-view").style.display = single ? "flex" : "none";
     sets.forEach((st, i) => {
       if (!st.el) return;
       st.el.querySelectorAll(".kp-pads,.kp-kb").forEach(el => {
-        el.style.display = single && i === 0 ? "none" : "";
+        el.style.display = single && i === 0 ? "none" : el.dataset.d;
       });
     });
     sizeLaneCanvases();
