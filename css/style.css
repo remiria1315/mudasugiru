@@ -438,3 +438,6 @@ body:not(.light-theme) #keyano-panel .kp-view { background:#0f1218; border-color
 /* 現在位置のバー（半透明） */
 body.light-theme #keyano-panel .kp-bar { background: rgba(124, 58, 237, 0.16); }
 body:not(.light-theme) #keyano-panel .kp-bar { background: rgba(255, 255, 255, 0.14); }
+/* セット上部の説明行を省き、音階・移調は1行にまとめる */
+#keyano-panel .kp-bin, #keyano-panel .kp-note { display: none !important; }
+#keyano-panel .kp-card select { font-size: 13px; }

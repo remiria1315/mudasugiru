@@ -174,7 +174,7 @@
       SCALE_NAMES.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; sel.appendChild(o); });
       sel.addEventListener("change", e => { st.scale = e.target.value; rebuildKb(st); show(st); });
       const tr = document.createElement("input");
-      tr.type = "number"; tr.min = -12; tr.max = 12; tr.value = 0; tr.style.cssText = "width:56px;";
+      tr.type = "number"; tr.min = -12; tr.max = 12; tr.value = 0; tr.style.cssText = "width:48px;";
       tr.addEventListener("change", e => {
         let v = parseInt(e.target.value, 10); if (isNaN(v)) v = 0;
         st.transpose = Math.min(12, Math.max(-12, v)); e.target.value = st.transpose; show(st);
@@ -183,7 +183,7 @@
       const trl = document.createElement("label");
       trl.style.cssText = "font-size:13px;";
       trl.className = "kp-sub";
-      trl.textContent = "移調（半音） ";
+      trl.textContent = "移調 ";
       trl.appendChild(tr);
       head.appendChild(trl);
       box.appendChild(head);
