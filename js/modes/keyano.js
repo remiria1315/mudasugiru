@@ -155,7 +155,7 @@
       const st = {
         held: [false,false,false,false], cur: null,
         map: defaultMap(s), scale: SCALE_NAMES[0], transpose: 0,
-        score: { text: "", bpm: 120, auto: true, timers: [], nodes: [], el: null }
+        score: { text: "", bpm: 120, auto: true, timers: [], nodes: [], el: null, cursor: 0, playing: false }
       };
       if (prev[s] && prev[s].score) {
         st.score.text = prev[s].score.text;
@@ -310,6 +310,7 @@
     st.held[k] = true;
     st.el.querySelectorAll(".kp-pk")[k].style.transform = "translateY(6px)";
     update(st);
+    followCheck(st);
     if (st === sets[0]) laneOnChange(k, true);
   }
 
@@ -424,14 +425,14 @@
     auto.checked = st.score.auto;
     ta.value = st.score.text;
     st.score.el = { box, ta, view, msg, bpm, auto };
-    ta.addEventListener("input", () => { st.score.text = ta.value; renderScoreView(st); });
+    ta.addEventListener("input", () => { st.score.text = ta.value; st.score.cursor = 0; renderScoreView(st); setCursor(st, 0); });
     bpm.addEventListener("change", () => {
       st.score.bpm = Math.min(300, Math.max(30, Number(bpm.value) || 120));
       bpm.value = st.score.bpm;
     });
     auto.addEventListener("change", () => { st.score.auto = auto.checked; });
     play.addEventListener("click", () => playScoreSet(st));
-    stop.addEventListener("click", () => stopScoreSet(st, "停止しました"));
+    stop.addEventListener("click", () => { stopScoreSet(st, "停止しました"); st.score.cursor = 0; setCursor(st, 0); });
     return box;
   }
 
@@ -476,6 +477,37 @@
     });
   }
 
+  // 手で弾いた和音が現在の行と一致したら次の行へ進める（オートスクロールがオンのとき）
+  function setCursor(st, c) {
+    const steps = parseScore(st.score.text).steps;
+    st.score.cursor = c;
+    if (!st.score.el) return;
+    if (c >= steps.length) {
+      st.score.el.view.querySelectorAll("[data-step]").forEach(r => r.classList.remove("kp-hl"));
+      if (steps.length) st.score.el.msg.textContent = "楽譜おわり";
+      return;
+    }
+    highlightStep(st, c);
+  }
+
+  function skipRests(steps, c) {
+    while (c < steps.length && !steps[c].some(Boolean)) c++;
+    return c;
+  }
+
+  function followCheck(st) {
+    if (!st.score.auto || st.score.playing || !st.score.el) return;
+    const steps = parseScore(st.score.text).steps;
+    if (!steps.length) return;
+    let c = skipRests(steps, st.score.cursor || 0);
+    if (c < steps.length && steps[c].every((b, k) => !!b === st.held[k])) {
+      c = skipRests(steps, c + 1);
+      setCursor(st, c);
+    } else {
+      setCursor(st, c);
+    }
+  }
+
   function highlightStep(st, i) {
     const el = st.score.el;
     if (!el) return;
@@ -495,6 +527,7 @@
   }
 
   function stopScoreSet(st, msg) {
+    st.score.playing = false;
     st.score.nodes.forEach(o => { try { o.stop(); } catch (e) {} });
     st.score.nodes = [];
     st.score.timers.forEach(clearTimeout);
@@ -510,6 +543,7 @@
     if (parsed.error) { st.score.el.msg.textContent = parsed.error; return; }
     if (!parsed.steps.length) { st.score.el.msg.textContent = "音符がありません"; return; }
     if (st.score.auto) st.score.el.box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    st.score.playing = true;
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
     if (ctx.state === "suspended") ctx.resume();
     const bpm = Math.min(300, Math.max(30, Number(st.score.bpm) || 120));
@@ -542,6 +576,7 @@
     });
     st.score.timers.push(setTimeout(() => {
       st.score.nodes = [];
+      st.score.playing = false;
       st.score.el.msg.textContent = "再生終了";
     }, total * dur * 1000 + 100));
   }
