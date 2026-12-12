@@ -2603,13 +2603,34 @@ let SIM_W = 500;
         if (handlers[simMode] && typeof handlers[simMode].enter === 'function') {
           try { handlers[simMode].enter({ simMode, prevMode }); } catch (e) { console.warn(e); }
         }
+
+        // URLの#を現在のモードに合わせる（例: #piano）
+        const hashName = modeHashName(simMode);
+        if (hashName && location.hash !== '#' + hashName) {
+          try { history.replaceState(null, '', '#' + hashName); } catch (e) {}
+        }
       }
+
+      function modeHashName(id) {
+        const def = (window.MODES || {})[id];
+        return def ? (def.hash || def.id) : '';
+      }
+
+      // URLの#名前からモードを選ぶ（直接開く・戻る/進む・手入力に対応）
+      function applyModeFromHash() {
+        const name = decodeURIComponent(location.hash.slice(1));
+        if (!name) return;
+        const def = Object.values(window.MODES || {}).find(d => (d.hash || d.id) === name);
+        if (def && def.id !== simMode) setMode(def.id);
+      }
+      window.addEventListener('hashchange', applyModeFromHash);
 
       // モードボタンは MODES レジストリから自動バインド
       for (const def of Object.values(window.MODES || {})) {
         const btn = document.getElementById(def.buttonId);
         if (btn) btn.addEventListener('click', () => setMode(def.id));
       }
+      setTimeout(applyModeFromHash, 0); // 初期化が終わってから開く
 
       function selectPgTool(toolName) {
         pgTool = toolName;

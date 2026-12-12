@@ -40,6 +40,7 @@ window.MODES = {
   },
   keyano: {
     id: 'keyano',
+    hash: 'piano',
     label: 'ピアノ',
     html: 'modes/keyano.html',
     module: 'js/modes/keyano.js',
