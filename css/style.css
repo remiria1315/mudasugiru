@@ -412,9 +412,9 @@ body:not(.light-theme) #keyano-panel input[type=text] { background: #0f1218; col
 body:not(.light-theme) #keyano-panel .kp-kb { background: rgba(255, 255, 255, 0.1); }
 
 /* 楽譜の行（テーマ別） */
-#keyano-panel .kp-row { display:flex; gap:6px; align-items:center; padding:3px 6px; border-radius:6px; font-family:var(--font-mono); font-size:13px; }
-#keyano-panel .kp-num { width:26px; text-align:right; }
-#keyano-panel .kp-cell { display:inline-block; width:22px; height:22px; border-radius:6px; text-align:center; line-height:22px; font-weight:600; }
+#keyano-panel .kp-row { display:grid; grid-template-columns:34px repeat(4, minmax(0,1fr)); gap:8px; align-items:center; padding:5px 8px; border-radius:8px; font-family:var(--font-mono); font-size:16px; }
+#keyano-panel .kp-num { text-align:right; font-size:14px; }
+#keyano-panel .kp-cell { display:block; width:100%; height:34px; border-radius:8px; text-align:center; line-height:34px; font-weight:700; font-size:16px; }
 #keyano-panel .kp-sep { border-top:1px dashed; margin:6px 4px; opacity:.5; }
 body.light-theme #keyano-panel .kp-row { color:#0b1220; }
 body.light-theme #keyano-panel .kp-num { color:#475569; }
