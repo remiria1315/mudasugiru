@@ -437,16 +437,24 @@
     msg.style.cssText = "font-size:13px;min-height:18px;text-align:center;";
     box.appendChild(msg);
 
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "position:relative;";
     const view = document.createElement("div");
     view.className = "kp-view";
     view.style.cssText = "position:relative;height:300px;overflow-y:auto;scroll-behavior:smooth;border-radius:8px;padding:6px;box-sizing:border-box;";
-    box.appendChild(view);
+    wrap.appendChild(view);
+    // 現在位置を示す半透明のバー（楽譜を手でスクロールしても、現在の行の位置に残る）
+    const bar = document.createElement("div");
+    bar.className = "kp-bar";
+    bar.style.cssText = "position:absolute;left:0;right:0;top:0;height:30px;border-radius:8px;pointer-events:none;display:none;z-index:1;";
+    wrap.appendChild(bar);
+    box.appendChild(wrap);
 
     const ta = document.createElement("textarea");
     ta.rows = 5; ta.spellcheck = false;
     ta.placeholder = SCORE_PLACEHOLDER;
     ta.style.cssText = "width:100%;font-family:var(--font-mono);font-size:14px;box-sizing:border-box;display:none;";
-    box.insertBefore(ta, view);
+    box.insertBefore(ta, wrap);
     editBtn.addEventListener("click", () => {
       const open = ta.style.display === "none";
       ta.style.display = open ? "block" : "none";
@@ -458,7 +466,8 @@
     bpm.value = st.score.bpm;
     auto.checked = st.score.auto;
     ta.value = st.score.text;
-    st.score.el = { box, ta, view, msg, bpm, auto };
+    st.score.el = { box, ta, view, msg, bpm, auto, wrap, bar };
+    view.addEventListener("scroll", () => updateBar(st), { passive: true });
     ta.addEventListener("input", () => { st.score.text = ta.value; st.score.cursor = 0; renderScoreView(st); setCursor(st, 0); });
     bpm.addEventListener("change", () => {
       st.score.bpm = Math.min(300, Math.max(30, Number(bpm.value) || 120));
@@ -518,7 +527,7 @@
     st.score.cursor = c;
     if (!st.score.el) return;
     if (c >= steps.length) {
-      st.score.el.view.querySelectorAll("[data-step]").forEach(r => r.classList.remove("kp-hl"));
+      updateBar(st);
       if (steps.length) st.score.el.msg.textContent = "楽譜おわり";
       return;
     }
@@ -543,19 +552,33 @@
     }
   }
 
+  // 現在位置のバーを、現在の行の見た目の位置に合わせる（楽譜欄のスクロールに追従）
+  function updateBar(st) {
+    const el = st.score.el;
+    if (!el || !el.bar) return;
+    const steps = parseScore(st.score.text).steps;
+    const row = el.view.querySelector('[data-step="' + st.score.cursor + '"]');
+    if (!row || st.score.cursor >= steps.length) { el.bar.style.display = "none"; return; }
+    const h = row.offsetHeight;
+    const y = row.offsetTop - el.view.scrollTop;
+    const visible = y + h > 0 && y < el.view.clientHeight;
+    el.bar.style.display = visible ? "block" : "none";
+    el.bar.style.top = y + "px";
+    el.bar.style.height = h + "px";
+  }
+
   function highlightStep(st, i) {
     const el = st.score.el;
     if (!el) return;
-    el.view.querySelectorAll("[data-step]").forEach(r => { r.classList.remove("kp-hl"); });
+    st.score.cursor = i;
     const row = el.view.querySelector('[data-step="' + i + '"]');
     if (!row) return;
-    row.classList.add("kp-hl");
     if (st.score.auto) {
       // 楽譜欄の中だけをスクロールする（画面全体は動かさない）
-      const view = el.view;
-      const top = row.offsetTop - (view.clientHeight - row.offsetHeight) / 2;
-      view.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      const top = row.offsetTop - (el.view.clientHeight - row.offsetHeight) / 2;
+      el.view.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
     }
+    updateBar(st);
   }
 
   function stopScoreSet(st, msg) {
@@ -565,7 +588,7 @@
     st.score.timers.forEach(clearTimeout);
     st.score.timers = [];
     const el = st.score.el;
-    if (el) el.view.querySelectorAll("[data-step]").forEach(r => { r.classList.remove("kp-hl"); });
+    if (el && el.bar) el.bar.style.display = "none";
     if (msg && el) el.msg.textContent = msg;
   }
 
