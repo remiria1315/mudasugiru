@@ -247,6 +247,7 @@
       renderScoreView(st);
     }
     layoutLaneView();
+    sizeScoreViews();
   }
 
   function rebuildKb(st) {
@@ -377,6 +378,17 @@
     return { entries, steps };
   }
 
+  // 楽譜欄を画面の高さいっぱいに広げる（上下の余白だけ残す）
+  function sizeScoreViews() {
+    const panel = $("keyano-panel");
+    if (!panel || panel.classList.contains("hidden")) return;
+    const h = Math.max(260, Math.floor(panel.clientHeight - 200)) + "px";
+    sets.forEach(st => {
+      const v = st.score && st.score.el && st.score.el.view;
+      if (v) v.style.height = h;
+    });
+  }
+
   function buildScoreBox(st, s) {
     const box = document.createElement("div");
     box.className = "kp-score";
@@ -429,11 +441,12 @@
     ta.rows = 5; ta.spellcheck = false;
     ta.placeholder = SCORE_PLACEHOLDER;
     ta.style.cssText = "width:100%;font-family:var(--font-mono);font-size:14px;box-sizing:border-box;display:none;";
-    box.appendChild(ta);
+    box.insertBefore(ta, view);
     editBtn.addEventListener("click", () => {
       const open = ta.style.display === "none";
       ta.style.display = open ? "block" : "none";
       editBtn.textContent = open ? "閉じる" : "編集";
+      sizeScoreViews();
       if (open) ta.focus();
     });
 
@@ -761,6 +774,7 @@
   loadSettings(true);
   window.addEventListener("resize", sizeLaneCanvases);
 
+  window.addEventListener("resize", sizeScoreViews);
   window.ModeHandlers.keyano = {
     id: "keyano",
     enter() {
@@ -769,6 +783,7 @@
       cancelAnimationFrame(laneRaf);
       laneRaf = requestAnimationFrame(drawLaneFrame);
       $("keyano-panel").classList.remove("hidden");
+      requestAnimationFrame(sizeScoreViews);
       const cw = $("canvas-wrap");
       if (cw) cw.style.display = "none";
       window.addEventListener("keydown", onKeyDown, true);
