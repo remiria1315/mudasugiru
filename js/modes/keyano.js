@@ -381,11 +381,19 @@
     const box = document.createElement("div");
     box.className = "kp-score";
     box.style.cssText = "width:100%;display:flex;flex-direction:column;gap:6px;border-top:0.5px solid var(--border);padding-top:10px;margin-top:4px;box-sizing:border-box;";
+    const titleRow = document.createElement("div");
+    titleRow.style.cssText = "display:flex;align-items:center;justify-content:center;gap:10px;";
     const title = document.createElement("div");
     title.className = "kp-ink";
-    title.style.cssText = "font-size:14px;font-weight:500;text-align:center;";
+    title.style.cssText = "font-size:14px;font-weight:500;";
     title.textContent = "楽譜（セット " + (s + 1) + "）";
-    box.appendChild(title);
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.textContent = "編集";
+    editBtn.style.cssText = "font-size:12px;padding:2px 10px;border-radius:999px;cursor:pointer;";
+    titleRow.appendChild(title);
+    titleRow.appendChild(editBtn);
+    box.appendChild(titleRow);
 
     const ctl = document.createElement("div");
     ctl.className = "kp-sub";
@@ -414,14 +422,20 @@
 
     const view = document.createElement("div");
     view.className = "kp-view";
-    view.style.cssText = "position:relative;height:150px;overflow-y:auto;scroll-behavior:smooth;border-radius:8px;padding:6px;box-sizing:border-box;";
+    view.style.cssText = "position:relative;height:300px;overflow-y:auto;scroll-behavior:smooth;border-radius:8px;padding:6px;box-sizing:border-box;";
     box.appendChild(view);
 
     const ta = document.createElement("textarea");
     ta.rows = 5; ta.spellcheck = false;
     ta.placeholder = SCORE_PLACEHOLDER;
-    ta.style.cssText = "width:100%;font-family:var(--font-mono);font-size:14px;box-sizing:border-box;";
+    ta.style.cssText = "width:100%;font-family:var(--font-mono);font-size:14px;box-sizing:border-box;display:none;";
     box.appendChild(ta);
+    editBtn.addEventListener("click", () => {
+      const open = ta.style.display === "none";
+      ta.style.display = open ? "block" : "none";
+      editBtn.textContent = open ? "閉じる" : "編集";
+      if (open) ta.focus();
+    });
 
     bpm.value = st.score.bpm;
     auto.checked = st.score.auto;
