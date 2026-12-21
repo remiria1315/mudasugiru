@@ -41,7 +41,7 @@
   const WHITE_PCS = [0, 2, 4, 5, 7, 9, 11];
   const WHITE_IDX = { 0: 0, 2: 1, 4: 2, 5: 3, 7: 4, 9: 5, 11: 6 };
   const BLACK_LEFT = { 1: 0, 3: 1, 6: 3, 8: 4, 10: 5 };
-  const SCORE_PLACEHOLDER = "#___\n_#__\n====\n##__";
+  const SCORE_PLACEHOLDER = "#___\n_#__\n====\n##__\n4321";
 
   let numSets = 1;
   let sharedCursor = 0; // 譜面進行は全セット共有。進むのは全レーン正しく押せたときだけ
@@ -556,20 +556,65 @@
   }
 
   // ---------- 音 ----------
-  function stopNote(st) {
-    if (!st.cur) return;
+  function stopNote(st, force) {
+    if (!st.cur) {
+      if (force && st.sustain && ctx) {
+        const t = ctx.currentTime;
+        (st.sustain.voices || []).forEach(v => {
+          v.g.gain.cancelScheduledValues(t);
+          v.g.gain.setValueAtTime(Math.max(v.g.gain.value, 0.0001), t);
+          v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+          try { v.o.stop(t + 0.05); } catch (e) {}
+        });
+      }
+      if (force) st.sustain = null;
+      return;
+    }
+    // 延長ノーツが鳴っている間は、離鍵で止めずに鳴らし切る。
+    // 次の音を押したら古い音はそのまま残して重ねる（force のときだけ止める）。
+    if (st.sustain && ctx && ctx.currentTime < st.sustain.until && !force) {
+      st.cur = null;
+      return;
+    }
     const t = ctx.currentTime;
     st.cur.forEach(v => {
       v.g.gain.cancelScheduledValues(t);
-      v.g.gain.setValueAtTime(v.g.gain.value, t);
+      v.g.gain.setValueAtTime(Math.max(v.g.gain.value, 0.0001), t);
       v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
-      v.o.stop(t + 0.05);
+      try { v.o.stop(t + 0.05); } catch (e) {}
     });
     st.cur = null;
+    st.sustain = null;
   }
 
-  function update(st) {
+  // 現在鳴っている音を beats 拍ぶん伸ばす（譜面の数字セル用）。
+  // キーを早く離しても、スケジュール済みのエンベロープで鳴り切る。
+  function sustainCurrent(st, beats) {
+    if (!ctx || !st.cur || !(beats > 1)) return;
+    const bpm = Math.min(300, Math.max(30, Number(st.score.bpm) || 120));
+    const t = ctx.currentTime;
+    const end = t + beats * 60 / bpm;
+    const decayStart = Math.max(t + 0.02, end - Math.min(0.08, beats * 60 / bpm * 0.1));
+    st.cur.forEach(v => {
+      const vol = v.vol || 0.25;
+      v.g.gain.cancelScheduledValues(t);
+      v.g.gain.setValueAtTime(Math.max(v.g.gain.value, 0.0001), t);
+      v.g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+      v.g.gain.setValueAtTime(vol, decayStart);
+      v.g.gain.exponentialRampToValueAtTime(0.0001, end);
+      try { v.o.stop(end + 0.02); } catch (e) {}
+    });
+    st.sustain = { bits: st.held.slice(), until: end, voices: st.cur.slice() };
+  }
+
+  function update(st, pressedKey) {
     show(st);
+    // 延長中は、キーを離していく途中の形では鳴らし直さない。
+    // 新しく押したときだけ次の音を重ねて鳴らす。
+    if (pressedKey === undefined && st.sustain && ctx && ctx.currentTime < st.sustain.until &&
+        st.held.every((h, k) => !h || st.sustain.bits[k])) {
+      return;
+    }
     stopNote(st);
     if (!st.held.some(Boolean)) return;
     const semis = heldSemis(st);
@@ -584,7 +629,7 @@
       g.gain.exponentialRampToValueAtTime(vol, ctx.currentTime + 0.01);
       o.connect(g).connect(ctx.destination);
       o.start();
-      return { o, g };
+      return { o, g, vol };
     });
   }
 
@@ -592,7 +637,7 @@
     if (st.held[k]) return;
     st.held[k] = true;
     st.el.querySelectorAll(".kp-pk")[k].style.transform = "translateY(6px)";
-    update(st);
+    update(st, k);
     followCheck();
     laneOnChange(st, k, true);
   }
@@ -611,7 +656,8 @@
       st.laneBlocks.forEach((_, k) => laneOnChange(st, k, false));
       st.held = [false, false, false, false];
       if (st.el) st.el.querySelectorAll(".kp-pk").forEach(b => { b.style.transform = ""; });
-      update(st);
+      show(st);
+      stopNote(st, true);
     });
   }
 
@@ -639,7 +685,10 @@
   }
 
   // ---------- 楽譜（セットごと） ----------
-  // 1行 = 1音。「#」はキーを押す(1)、「_」は押さない(0)。キー1〜4の重みは 1,2,4,+1オクターブ。
+  // 1行 = 1音。「#」はキーを押す、「_」は押さない。キー1〜4の重みは 1,2,4,+1オクターブ。
+  // 数字 1〜9 は延長ノーツ: キーを押して、その数字の拍数だけ音を伸ばす
+  // （残り拍数ではなく、その音自体の長さ。例「4321」+ 休符3行で4拍鳴る）。
+  // 行の長さは行内の最大の数字（# だけの行は1拍）。
   // 「====」は区切り、全部「_」の行は休符。
   function parseScore(text) {
     const entries = [];
@@ -649,12 +698,15 @@
       const l = lines[i].trim();
       if (!l) continue;
       if (/^=+$/.test(l)) { entries.push({ sep: true }); continue; }
-      if (!/^[#_]{4}$/.test(l)) {
-        return { error: (i + 1) + "行目は「#___」のように#と_を4文字で書いてください", entries, steps };
+      if (!/^[#_1-9]{4}$/.test(l)) {
+        return { error: (i + 1) + "行目は「#___」や「4321」のように#・_・数字(1〜9)を4文字で書いてください", entries, steps };
       }
-      const bits = [...l].map(c => (c === "#" ? 1 : 0));
-      entries.push({ sep: false, bits, step: steps.length });
-      steps.push(bits);
+      const cells = [...l];
+      const bits = cells.map(c => (c === "_" ? 0 : 1));
+      const dur = Math.max(1, ...cells.map(c => (c >= "1" && c <= "9" ? Number(c) : 1)));
+      const step = { bits, cells, dur };
+      entries.push({ sep: false, bits, cells, dur, step: steps.length });
+      steps.push(step);
     }
     return { entries, steps };
   }
@@ -792,9 +844,13 @@
       row.appendChild(num);
       en.bits.forEach((b, k) => {
         const cell = document.createElement("span");
-        cell.className = "kp-cell" + (b ? "" : " kp-off");
-        if (b) cell.style.cssText = "background:" + LANE_COLORS[k] + ";color:" + PAD_TEXT[k] + ";";
-        cell.textContent = b ? "#" : "_";
+        const ch = en.cells ? en.cells[k] : (b ? "#" : "_");
+        const isDigit = ch >= "1" && ch <= "9";
+        cell.className = "kp-cell" + (b ? "" : " kp-off") + (isDigit ? " kp-long" : "");
+        if (b) cell.style.cssText = "background:" + LANE_COLORS[k] + ";color:" + PAD_TEXT[k] + ";" +
+          (isDigit ? "font-weight:700;box-shadow:inset 0 0 0 2px rgba(255,255,255,.7);" : "");
+        if (isDigit) cell.title = ch + "拍";
+        cell.textContent = ch;
         row.appendChild(cell);
       });
       el.view.appendChild(row);
@@ -834,13 +890,17 @@
     if (!targets.length) return;
     if (!targets.every(t => t.st.score.auto)) return;
     const maxLen = Math.max.apply(null, targets.map(t => t.steps.length));
-    const isRestStep = i => targets.every(t => i >= t.steps.length || !t.steps[i].some(Boolean));
+    const isRestStep = i => targets.every(t => i >= t.steps.length || !t.steps[i].bits.some(Boolean));
     let c = Math.min(sharedCursor, maxLen);
     while (c < maxLen && isRestStep(c)) c++;
     if (c < maxLen) {
       const ok = targets.every(t =>
-        c >= t.steps.length || t.steps[c].every((b, k) => !!b === t.st.held[k]));
+        c >= t.steps.length || t.steps[c].bits.every((b, k) => !!b === t.st.held[k]));
       if (ok) {
+        // 延長ノーツ（数字セル）は、キーを早く離しても拍数ぶん鳴らし切る
+        targets.forEach(t => {
+          if (c < t.steps.length && t.steps[c].dur > 1) sustainCurrent(t.st, t.steps[c].dur);
+        });
         c++;
         while (c < maxLen && isRestStep(c)) c++;
       }
@@ -900,10 +960,15 @@
     const bpm = Math.min(300, Math.max(30, Number(st.score.bpm) || 120));
     const dur = 60 / bpm;
     const t0 = ctx.currentTime + 0.05;
-    parsed.steps.forEach((bits, i) => {
+    let endBeat = parsed.steps.length;
+    parsed.steps.forEach((step, i) => {
+      const bits = step.bits;
       const semis = semisFor(st, bits[0] * 1 + bits[1] * 2 + bits[2] * 4, !!bits[3]);
-      if (!semis.length) return; // 休符
+      if (!semis.length) return; // 休符（前の延長ノーツはこの上でも鳴り続ける）
       const s0 = t0 + i * dur;
+      // 延長ノーツは数字の拍数ぶん伸ばす。次の音が先に来たら重なって鳴る。
+      const noteDur = dur * (step.dur || 1);
+      endBeat = Math.max(endBeat, i + (step.dur || 1));
       const vol = 0.25 / Math.sqrt(semis.length);
       semis.forEach(semi => {
         const o = ctx.createOscillator(), g = ctx.createGain();
@@ -911,11 +976,11 @@
         o.frequency.value = BASE * Math.pow(2, semi / 12);
         g.gain.setValueAtTime(0.0001, s0);
         g.gain.exponentialRampToValueAtTime(vol, s0 + 0.01);
-        g.gain.setValueAtTime(vol, s0 + dur * 0.8);
-        g.gain.exponentialRampToValueAtTime(0.0001, s0 + dur * 0.95);
+        g.gain.setValueAtTime(vol, s0 + noteDur * 0.8);
+        g.gain.exponentialRampToValueAtTime(0.0001, s0 + noteDur * 0.95);
         o.connect(g).connect(ctx.destination);
         o.start(s0);
-        o.stop(s0 + dur);
+        o.stop(s0 + noteDur);
         st.score.nodes.push(o);
       });
     });
@@ -930,7 +995,7 @@
       st.score.nodes = [];
       st.score.playing = false;
       st.score.el.msg.textContent = "再生終了";
-    }, total * dur * 1000 + 100));
+    }, endBeat * dur * 1000 + 100));
   }
 
   // ---------- レーン表示（セットごと。セット数で形式は変えない） ----------
@@ -1148,6 +1213,6 @@
       if (cw) cw.style.display = "";
     },
     frame() {},
-    _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck },
+    _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore },
   };
 })();
