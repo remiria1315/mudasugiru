@@ -33,6 +33,7 @@
   const KEYS_PER_SET = 4;
   const MAX_SETS = 4;
   const STORAGE_KEY = "fourKeyPianoSettings";
+  const SCORE_STORE_KEY = "fourKeyPianoScores";
   const LANE_COLORS = ["#c94a3c", "#4470cc", "#e0b84f", "#4f9a5a"];
   const PAD_TEXT = ["#ffffff", "#ffffff", "#1a1a1a", "#ffffff"];
   const KB_WHITE = 14;
@@ -43,6 +44,7 @@
   const SCORE_PLACEHOLDER = "#___\n_#__\n====\n##__";
 
   let numSets = 1;
+  let sharedCursor = 0; // 譜面進行は全セット共有。進むのは全レーン正しく押せたときだけ
   let ctx = null;
   let sets = [];
   let active = false;
@@ -117,24 +119,47 @@
 
   // ---------- 保存 / 読み込み ----------
   function saveSettings() {
-    const data = {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(currentData()));
+      flash("保存しました");
+    } catch (e) {
+      flash("保存できませんでした（ローカルストレージが使えない環境です）");
+    }
+  }
+
+  // 設定データ（保存形式）を現在のセットへ反映する。設定読み込みと譜面ストア共用
+  function applyData(d) {
+    setNumSets(Number(d.numSets) || 1);
+    const legacyScore = typeof d.score === "string" ? d.score : null; // 旧形式（楽譜が1つ）
+    (d.sets || []).slice(0, numSets).forEach((s, i) => {
+      const st = sets[i];
+      if (SCALES[s.scale]) st.scale = s.scale;
+      st.transpose = Math.min(12, Math.max(-12, Number(s.transpose) || 0));
+      if (Array.isArray(s.map) && s.map.length === KEYS_PER_SET) st.map = s.map.map(String);
+      if (typeof s.score === "string") st.score.text = s.score;
+      else if (i === 0 && legacyScore !== null) st.score.text = legacyScore;
+      if (s.bpm) st.score.bpm = Math.min(300, Math.max(30, Number(s.bpm) || 120));
+      if (typeof s.auto === "boolean") st.score.auto = s.auto;
+      if (typeof s.chord === "boolean") st.chord = s.chord;
+      applyToUi(st);
+    });
+    sharedCursor = 0;
+    syncCursors();
+  }
+
+  function currentData() {
+    return {
       numSets,
       sets: sets.map(st => ({
         scale: st.scale,
         transpose: st.transpose,
-        map: st.map,
+        map: st.map.slice(),
         score: st.score.text,
         bpm: st.score.bpm,
         auto: st.score.auto,
         chord: st.chord
       }))
     };
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-      flash("保存しました");
-    } catch (e) {
-      flash("保存できませんでした（ローカルストレージが使えない環境です）");
-    }
   }
 
   function loadSettings(silent) {
@@ -143,27 +168,155 @@
     catch (e) { if (!silent) flash("読み込めませんでした（ローカルストレージが使えない環境です）"); return false; }
     if (!raw) { if (!silent) flash("保存された設定がありません"); return false; }
     try {
-      const d = JSON.parse(raw);
-      setNumSets(Number(d.numSets) || 1);
-      const legacyScore = typeof d.score === "string" ? d.score : null; // 旧形式（楽譜が1つ）
-      (d.sets || []).slice(0, numSets).forEach((s, i) => {
-        const st = sets[i];
-        if (SCALES[s.scale]) st.scale = s.scale;
-        st.transpose = Math.min(12, Math.max(-12, Number(s.transpose) || 0));
-        if (Array.isArray(s.map) && s.map.length === KEYS_PER_SET) st.map = s.map.map(String);
-        if (typeof s.score === "string") st.score.text = s.score;
-        else if (i === 0 && legacyScore !== null) st.score.text = legacyScore;
-        if (s.bpm) st.score.bpm = Math.min(300, Math.max(30, Number(s.bpm) || 120));
-        if (typeof s.auto === "boolean") st.score.auto = s.auto;
-        if (typeof s.chord === "boolean") st.chord = s.chord;
-        applyToUi(st);
-      });
+      applyData(JSON.parse(raw));
       if (!silent) flash("読み込みました");
       return true;
     } catch (e) {
       if (!silent) flash("設定データが壊れているため読み込めませんでした");
       return false;
     }
+  }
+
+  // ---------- 譜面ストア ----------
+  // 1エントリ = セット数 + セットごとのスケール/移調/モード/BPM/譜面/キー割り当て一式。
+  const TWINKLE_MELODY = [
+    "#___", "#___", "#_#_", "#_#_", "_##_", "_##_", "#_#_", "____", "====",
+    "__#_", "__#_", "##__", "##__", "_#__", "_#__", "#___", "____", "====",
+    "#_#_", "#_#_", "__#_", "__#_", "##__", "##__", "_#__", "____", "====",
+    "#_#_", "#_#_", "__#_", "__#_", "##__", "##__", "_#__", "____", "====",
+    "#___", "#___", "#_#_", "#_#_", "_##_", "_##_", "#_#_", "____", "====",
+    "__#_", "__#_", "##__", "##__", "_#__", "_#__", "#___", "____"
+  ].join("\n");
+  const TWINKLE_CHORD = [
+    "#___", "____", "#___", "____", "__#_", "____", "#___", "____", "====",
+    "__#_", "____", "#___", "____", "#_##", "____", "#___", "____", "====",
+    "#___", "____", "__#_", "____", "#___", "____", "#_##", "____", "====",
+    "#___", "____", "__#_", "____", "#___", "____", "#_##", "____", "====",
+    "#___", "____", "#___", "____", "__#_", "____", "#___", "____", "====",
+    "__#_", "____", "#___", "____", "#_##", "____", "#___", "____"
+  ].join("\n");
+  function twinkleEntry() {
+    return {
+      name: "きらきら星",
+      savedAt: 0,
+      data: {
+        numSets: 2,
+        sets: [
+          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(0), score: TWINKLE_MELODY, bpm: 100, auto: true, chord: false },
+          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(1), score: TWINKLE_CHORD, bpm: 100, auto: true, chord: true }
+        ]
+      }
+    };
+  }
+  // ストアが未作成のときだけデフォルト（きらきら星）を入れる。
+  // ユーザーが全部消した後（空配列が保存済み）は再投入しない。
+  function loadScoreStore() {
+    let raw = null;
+    try { raw = localStorage.getItem(SCORE_STORE_KEY); } catch (e) { return []; }
+    if (raw === null) {
+      const seed = [twinkleEntry()];
+      try { localStorage.setItem(SCORE_STORE_KEY, JSON.stringify(seed)); } catch (e) {}
+      return seed;
+    }
+    try {
+      const d = JSON.parse(raw);
+      return Array.isArray(d) ? d.filter(e => e && typeof e.name === "string" && e.data) : [];
+    } catch (e) { return []; }
+  }
+  function saveScoreStore(list) {
+    try { localStorage.setItem(SCORE_STORE_KEY, JSON.stringify(list)); return true; }
+    catch (e) { flash("譜面ストアに保存できませんでした"); return false; }
+  }
+
+  let storeUi = null;
+  function buildScoreStore() {
+    const anchor = $("kp-sets");
+    if (!anchor || !anchor.parentNode) return;
+    const box = document.createElement("div");
+    box.className = "kp-store kp-sub";
+    box.style.cssText = "display:flex;flex-direction:column;gap:6px;align-items:center;font-size:13px;width:100%;max-width:720px;";
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;";
+    const label = document.createElement("span");
+    label.textContent = "譜面ストア";
+    label.className = "kp-ink";
+    label.style.cssText = "font-weight:500;";
+    const nameInp = document.createElement("input");
+    nameInp.type = "text";
+    nameInp.placeholder = "譜面の名前";
+    nameInp.style.cssText = "width:160px;";
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.textContent = "現在の構成を保存";
+    row.appendChild(label);
+    row.appendChild(nameInp);
+    row.appendChild(saveBtn);
+    box.appendChild(row);
+    const listEl = document.createElement("div");
+    listEl.style.cssText = "display:flex;flex-direction:column;gap:4px;width:100%;";
+    box.appendChild(listEl);
+    anchor.parentNode.insertBefore(box, anchor);
+    storeUi = { box, nameInp, listEl };
+
+    saveBtn.addEventListener("click", () => {
+      const name = nameInp.value.trim() || "無題の譜面";
+      const list = loadScoreStore();
+      const entry = { name, savedAt: Date.now(), data: currentData() };
+      const i = list.findIndex(e => e.name === name);
+      if (i >= 0) list[i] = entry; else list.push(entry);
+      if (saveScoreStore(list)) {
+        flash("譜面「" + name + "」を保存しました");
+        nameInp.value = "";
+        renderScoreStore();
+      }
+    });
+    renderScoreStore();
+  }
+
+  function renderScoreStore() {
+    if (!storeUi) return;
+    const list = loadScoreStore();
+    storeUi.listEl.innerHTML = "";
+    if (!list.length) {
+      const empty = document.createElement("div");
+      empty.textContent = "保存された譜面はありません";
+      empty.style.cssText = "text-align:center;";
+      storeUi.listEl.appendChild(empty);
+      return;
+    }
+    list.forEach(entry => {
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;";
+      const name = document.createElement("span");
+      name.className = "kp-ink";
+      name.textContent = entry.name;
+      const meta = document.createElement("span");
+      const n = Math.min(MAX_SETS, Math.max(1, Number(entry.data.numSets) || 1));
+      meta.textContent = "(" + n + "セット)";
+      const loadBtn = document.createElement("button");
+      loadBtn.type = "button";
+      loadBtn.textContent = "読み込み";
+      loadBtn.addEventListener("click", () => {
+        sets.forEach(st => stopScoreSet(st));
+        applyData(entry.data);
+        flash("譜面「" + entry.name + "」を読み込みました");
+      });
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.textContent = "削除";
+      delBtn.addEventListener("click", () => {
+        const next = loadScoreStore().filter(e => e.name !== entry.name);
+        if (saveScoreStore(next)) {
+          flash("譜面「" + entry.name + "」を削除しました");
+          renderScoreStore();
+        }
+      });
+      row.appendChild(name);
+      row.appendChild(meta);
+      row.appendChild(loadBtn);
+      row.appendChild(delBtn);
+      storeUi.listEl.appendChild(row);
+    });
   }
 
   function applyToUi(st) {
@@ -306,6 +459,8 @@
       renderScoreView(st);
       setCursor(st, st.score.cursor || 0); // 読み込み直後から現在行（次に弾く行）を表示
     }
+    sharedCursor = 0;
+    syncCursors();
     layoutLaneView();
     sizeScoreViews();
   }
@@ -386,7 +541,7 @@
     st.held[k] = true;
     st.el.querySelectorAll(".kp-pk")[k].style.transform = "translateY(6px)";
     update(st);
-    followCheck(st);
+    followCheck();
     laneOnChange(st, k, true);
   }
 
@@ -395,6 +550,7 @@
     st.held[k] = false;
     st.el.querySelectorAll(".kp-pk")[k].style.transform = "";
     update(st);
+    followCheck(); // 余分なキーを離して形が合った場合も進める
     laneOnChange(st, k, false);
   }
 
@@ -540,14 +696,14 @@
     ta.value = st.score.text;
     st.score.el = { box, ta, view, msg, bpm, auto, wrap, bar };
     view.addEventListener("scroll", () => updateBar(st), { passive: true });
-    ta.addEventListener("input", () => { st.score.text = ta.value; st.score.cursor = 0; renderScoreView(st); setCursor(st, 0); });
+    ta.addEventListener("input", () => { st.score.text = ta.value; sharedCursor = 0; renderScoreView(st); syncCursors(); });
     bpm.addEventListener("change", () => {
       st.score.bpm = Math.min(300, Math.max(30, Number(bpm.value) || 120));
       bpm.value = st.score.bpm;
     });
     auto.addEventListener("change", () => { st.score.auto = auto.checked; });
     play.addEventListener("click", () => playScoreSet(st));
-    stop.addEventListener("click", () => { stopScoreSet(st, "停止しました"); st.score.cursor = 0; setCursor(st, 0); });
+    stop.addEventListener("click", () => { stopScoreSet(st, "停止しました"); sharedCursor = 0; syncCursors(); });
     return box;
   }
 
@@ -593,7 +749,6 @@
     });
   }
 
-  // 手で弾いた和音が現在の行と一致したら次の行へ進める（オートスクロールがオンのとき）
   function setCursor(st, c) {
     const steps = parseScore(st.score.text).steps;
     st.score.cursor = c;
@@ -603,25 +758,43 @@
       if (steps.length) st.score.el.msg.textContent = "楽譜おわり";
       return;
     }
+    if (st.score.el.msg.textContent === "楽譜おわり") st.score.el.msg.textContent = "";
     highlightStep(st, c);
   }
 
-  function skipRests(steps, c) {
-    while (c < steps.length && !steps[c].some(Boolean)) c++;
-    return c;
+  // 譜面進行は全セット共有カーソル。現在の行について、全セットの押下が
+  // 譜面の形と完全一致（必要なキーが全部押されていて、余分なキーが無い）した
+  // ときだけ次の行へ進む。1回の押下/離しで進むのは最大1行（同じ形が続く行は
+  // 押し直しが要る）。休符（____）のセットは「何も押していない」が正解。
+  // 全セット休符/終了済みの行は自動で飛ばす。譜面が終わったセットと
+  // 譜面の無いセットは判定から外れる。長さが違う譜面は長い方に合わせる。
+  // オートスクロールがオフのセットがある間は進行しない。自動再生中も進行しない
+  // （再生はセットごとに独立）。
+  function syncCursors() {
+    sets.forEach(st => setCursor(st, sharedCursor));
   }
 
-  function followCheck(st) {
-    if (!st.score.auto || st.score.playing || !st.score.el) return;
-    const steps = parseScore(st.score.text).steps;
-    if (!steps.length) return;
-    let c = skipRests(steps, st.score.cursor || 0);
-    if (c < steps.length && steps[c].every((b, k) => !b || st.held[k])) {
-      c = skipRests(steps, c + 1);
-      setCursor(st, c);
-    } else {
-      setCursor(st, c);
+  function followCheck() {
+    if (sets.some(st => st.score.playing)) return;
+    const targets = sets
+      .map(st => ({ st, steps: parseScore(st.score.text).steps }))
+      .filter(t => t.steps.length);
+    if (!targets.length) return;
+    if (!targets.every(t => t.st.score.auto)) return;
+    const maxLen = Math.max.apply(null, targets.map(t => t.steps.length));
+    const isRestStep = i => targets.every(t => i >= t.steps.length || !t.steps[i].some(Boolean));
+    let c = Math.min(sharedCursor, maxLen);
+    while (c < maxLen && isRestStep(c)) c++;
+    if (c < maxLen) {
+      const ok = targets.every(t =>
+        c >= t.steps.length || t.steps[c].every((b, k) => !!b === t.st.held[k]));
+      if (ok) {
+        c++;
+        while (c < maxLen && isRestStep(c)) c++;
+      }
     }
+    sharedCursor = c;
+    syncCursors();
   }
 
   // 現在位置のバーを、現在の行の見た目の位置に合わせる（楽譜欄のスクロールに追従）
@@ -890,6 +1063,7 @@
   $("kp-saveBtn").addEventListener("click", saveSettings);
   $("kp-loadBtn").addEventListener("click", () => loadSettings(false));
 
+  buildScoreStore();
   buildSets();
   loadSettings(true);
   window.addEventListener("resize", sizeLaneCanvases);
@@ -922,5 +1096,6 @@
       if (cw) cw.style.display = "";
     },
     frame() {},
+    _test: { getCursor: () => sharedCursor, loadScoreStore, followCheck },
   };
 })();
