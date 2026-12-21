@@ -823,7 +823,7 @@
     playAllBtn.addEventListener("click", () => {
       // テンポは譜面のある一番左のセットのBPM
       const master = sets.find(st => {
-        const p = parseScore(st.score.text);
+        const p = parsedOf(st);
         return !p.error && p.steps.length;
       }) || sets[0];
       playAllScores(master);
@@ -1173,7 +1173,16 @@
   // 鳴っている全ボイスの台帳。どの経路で作られた音も、ここに載っていれば
   // releaseAll（モード終了）で必ず止められる。
   const liveVoices = new Set();
+  const MAX_LIVE_VOICES = 160; // 完全再現の同時発音でもCPUを食い潰さない上限
   function registerVoice(v) {
+    if (liveVoices.size >= MAX_LIVE_VOICES) {
+      // 古い音から短くフェードして間引く
+      for (const old of liveVoices) {
+        if (liveVoices.size < MAX_LIVE_VOICES) break;
+        if (ctx) fadeOutVoice(old, ctx.currentTime, true);
+        else liveVoices.delete(old);
+      }
+    }
     liveVoices.add(v);
     v.o.onended = () => {
       liveVoices.delete(v);
@@ -1394,6 +1403,15 @@
     }
     return { entries, steps };
   }
+  // 譜面パースはテキストが変わるまでキャッシュする。完全再現の譜面は
+  // 数千行あり、ステップごとに全セット再パースすると再生がfpsを食う。
+  function parsedOf(st) {
+    if (st.score._parsedText !== st.score.text) {
+      st.score._parsedText = st.score.text;
+      st.score._parsed = parseScore(st.score.text);
+    }
+    return st.score._parsed;
+  }
 
   // 楽譜欄の高さ: パネル（画面）の残り全部。画面全体はスクロールしないので位置は固定
   const SCORE_BOTTOM_GAP = 72; // 下部の反転/リセットバー分
@@ -1409,6 +1427,8 @@
       const gap = document.body.classList.contains("kp-mini") ? 8 : SCORE_BOTTOM_GAP;
       const h = Math.max(120, Math.floor(panel.clientHeight - top - gap));
       v.style.height = h + "px";
+      st.score._rowOffsets = null;
+      st.score._viewH = h;
       sizeLongTails(st);
     });
   }
@@ -1501,7 +1521,7 @@
     auto.checked = st.score.auto;
     ta.value = st.score.text;
     st.score.el = { box, ta, view, msg, bpm, auto, wrap, bar, editBtn, editorBar };
-    view.addEventListener("scroll", () => updateBar(st), { passive: true });
+    view.addEventListener("scroll", () => queueUpdateBar(st), { passive: true });
     view.addEventListener("click", e => onEditorClick(st, e));
     view.addEventListener("contextmenu", e => onEditorClick(st, e));
     view.addEventListener("keydown", e => onEditorKey(st, e));
@@ -1536,6 +1556,9 @@
     style.id = "kp-long-css";
     style.textContent = [
       ".kp-row { position:relative; }",
+      // 画面外の行は描画をサボる（数千行×多セットでもスクロールが軽い）。
+      // 尾がはみ出す行は paint containment で切れるので除外する。
+      ".kp-row:not(.kp-has-tail) { content-visibility:auto; contain-intrinsic-size:auto 30px; }",
       ".kp-cell { position:relative; }",
       ".kp-tail { position:absolute; left:50%; transform:translateX(-50%); top:55%;" +
         " width:38%; height:calc((var(--dur,1) - 1) * 30px + 12px); border-radius:999px;" +
@@ -1546,7 +1569,7 @@
   function sizeLongTails(st) {
     const el = st.score.el;
     if (!el) return;
-    const rows = el.view.querySelectorAll(".kp-row");
+    const rows = st.score.rowEls || [];
     if (!rows.length) return;
     let pitch = 0;
     for (let i = 1; i < rows.length; i++) {
@@ -1690,7 +1713,7 @@
   function renderScoreView(st) {
     const el = st.score.el;
     if (!el) return;
-    const parsed = parseScore(st.score.text);
+    const parsed = parsedOf(st);
     el.view.innerHTML = "";
     if (parsed.error) el.msg.textContent = parsed.error;
     else if (!st.score.nodes || !st.score.nodes.length) el.msg.textContent = "";
@@ -1703,6 +1726,8 @@
       el.view.appendChild(hint);
     }
     let step = 0;
+    st.score.rowEls = []; // ステップ→行要素（querySelectorをステップごとに回さない）
+    st.score._rowOffsets = null;
     lines.forEach((l, lineIdx) => {
       const selRow = st.score.editing && st.score.editSel.line === lineIdx;
       if (/^=+$/.test(l)) {
@@ -1723,7 +1748,8 @@
       const row = document.createElement("div");
       row.dataset.step = step;
       row.dataset.line = lineIdx;
-      row.className = "kp-row" + (selRow ? " kp-edit-row" : "");
+      row.className = "kp-row" + (selRow ? " kp-edit-row" : "") +
+        (/[2-9]/.test(l) ? " kp-has-tail" : "");
       const num = document.createElement("span");
       num.className = "kp-num";
       num.textContent = step + 1;
@@ -1749,6 +1775,7 @@
         }
         row.appendChild(cell);
       });
+      st.score.rowEls[step] = row;
       step++;
       el.view.appendChild(row);
     });
@@ -1756,7 +1783,7 @@
   }
 
   function setCursor(st, c) {
-    const steps = parseScore(st.score.text).steps;
+    const steps = parsedOf(st).steps;
     st.score.cursor = c;
     if (!st.score.el) return;
     if (c >= steps.length) {
@@ -1781,7 +1808,7 @@
 
   function followTargets() {
     return sets
-      .map(st => ({ st, steps: parseScore(st.score.text).steps }))
+      .map(st => ({ st, steps: parsedOf(st).steps }))
       .filter(t => t.steps.length);
   }
   function skipRestSteps(targets, c, maxLen) {
@@ -1906,45 +1933,161 @@
     }
   }
 
+  // 行の縦位置は一度だけ測ってキャッシュする（ステップごとに
+  // offsetTop/clientHeight を読むと強制レイアウトでfpsが落ちる）。
+  function rowOffsets(st) {
+    if (st.score._rowOffsets) return st.score._rowOffsets;
+    const rows = st.score.rowEls || [];
+    const offs = new Array(rows.length);
+    for (let i = 0; i < rows.length; i++) offs[i] = rows[i] ? rows[i].offsetTop : 0;
+    st.score._rowOffsets = offs;
+    st.score._rowH = rows[0] ? rows[0].offsetHeight : 30;
+    if (st.score.el) st.score._viewH = st.score.el.view.clientHeight;
+    return offs;
+  }
   // 現在位置のバーを、現在の行の見た目の位置に合わせる（楽譜欄のスクロールに追従）
   function updateBar(st) {
     const el = st.score.el;
     if (!el || !el.bar) return;
-    const steps = parseScore(st.score.text).steps;
-    const row = el.view.querySelector('[data-step="' + st.score.cursor + '"]');
-    if (!row || st.score.cursor >= steps.length) { el.bar.style.display = "none"; return; }
-    const h = row.offsetHeight;
-    const y = row.offsetTop - el.view.scrollTop;
-    const visible = y + h > 0 && y < el.view.clientHeight;
+    const steps = parsedOf(st).steps;
+    const cur = st.score.cursor;
+    if (cur >= steps.length || !(st.score.rowEls || [])[cur]) { el.bar.style.display = "none"; return; }
+    const offs = rowOffsets(st);
+    const h = st.score._rowH || 30;
+    const y = offs[cur] - el.view.scrollTop;
+    const viewH = st.score._viewH || el.view.clientHeight;
+    const visible = y + h > 0 && y < viewH;
     el.bar.style.display = visible ? "block" : "none";
+    if (!visible) return;
     el.bar.style.top = y + "px";
     // 延長ノーツの行は、バーも拍数ぶん下へ伸ばす
-    const dur = (steps[st.score.cursor] && steps[st.score.cursor].dur) || 1;
+    const dur = (steps[cur] && steps[cur].dur) || 1;
     let barH = h;
     if (dur > 1) {
-      const next = el.view.querySelector('[data-step="' + (st.score.cursor + 1) + '"]');
-      const pitch = next ? next.offsetTop - row.offsetTop : h;
+      const pitch = (cur + 1 < offs.length) ? offs[cur + 1] - offs[cur] : h;
       if (pitch > 0) barH = h + (dur - 1) * pitch;
     }
     el.bar.style.height = barH + "px";
+  }
+  // スクロール中のバー更新はフレームに1回まで
+  function queueUpdateBar(st) {
+    if (st.score._barQueued) return;
+    st.score._barQueued = true;
+    requestAnimationFrame(() => { st.score._barQueued = false; updateBar(st); });
   }
 
   function highlightStep(st, i) {
     const el = st.score.el;
     if (!el) return;
     st.score.cursor = i;
-    const row = el.view.querySelector('[data-step="' + i + '"]');
+    const row = (st.score.rowEls || [])[i];
     if (!row) return;
     if (st.score.auto) {
-      // 楽譜欄の中だけをスクロールする（画面全体は動かさない）
-      const top = row.offsetTop - (el.view.clientHeight - row.offsetHeight) / 2;
-      el.view.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      // 楽譜欄の中だけをスクロールする（画面全体は動かさない）。
+      // 高速再生では smooth スクロールが常時アニメーションになって重いので
+      // 即時スクロールにする。ゆっくりした追従のときだけ smooth。
+      const offs = rowOffsets(st);
+      const viewH = st.score._viewH || el.view.clientHeight;
+      const top = Math.max(0, offs[i] - (viewH - (st.score._rowH || 30)) / 2);
+      const now = performance.now();
+      const fast = st.score.playing || (st.score._lastHighlight && now - st.score._lastHighlight < 250);
+      st.score._lastHighlight = now;
+      if (Math.abs(el.view.scrollTop - top) > 1) {
+        if (fast) el.view.scrollTop = top;
+        else el.view.scrollTo({ top, behavior: "smooth" });
+      }
     }
     updateBar(st);
   }
 
+  // ---------- 自動再生スケジューラ ----------
+  // 以前は全ステップ分の setTimeout と全音のオシレータを最初に作っていた。
+  // 完全再現（数千ステップ×多セット）では数万タイマー＋数万ノードになり重い。
+  // 今は単一タイマーが少し先（0.35秒）までだけ音を予約し、表示更新も
+  // 現在ステップが変わったときだけ行う。
+  let playback = null; // { t0, dur, endBeat, timer, targets:[{st,parsed,next,uiStep,msgStep}] }
+  function scheduleStepVoice(st, step, s0, dur) {
+    const bits = step.bits;
+    const semis = semisFor(st, bits[0] * 1 + bits[1] * 2 + bits[2] * 4, !!bits[3]);
+    if (!semis.length) return;
+    const noteDur = dur * (step.dur || 1);
+    const vol = 0.25 / Math.sqrt(semis.length);
+    semis.forEach(semi => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "triangle";
+      o.frequency.value = BASE * Math.pow(2, semi / 12);
+      const attack = Math.min(0.01, noteDur * 0.3);
+      g.gain.setValueAtTime(0.0001, s0);
+      g.gain.linearRampToValueAtTime(vol, s0 + attack);
+      g.gain.setValueAtTime(vol, Math.max(s0 + attack, s0 + noteDur - Math.min(releaseSec, noteDur * 0.5)));
+      g.gain.exponentialRampToValueAtTime(0.0001, s0 + noteDur);
+      o.connect(g).connect(masterGain);
+      o.start(s0);
+      o.stop(s0 + noteDur + 0.05);
+      st.score.nodes.push(registerVoice({ o, g, vol, start: s0 }));
+    });
+  }
+  function playbackTick() {
+    if (!playback || !ctx) return;
+    const now = ctx.currentTime;
+    const horizon = now + 0.35;
+    const uiStep = Math.floor((now - playback.t0) / playback.dur);
+    const nowPerf = performance.now() / 1000;
+    playback.targets.forEach(t => {
+      const steps = t.parsed.steps;
+      while (t.next < steps.length && playback.t0 + t.next * playback.dur <= horizon) {
+        scheduleStepVoice(t.st, steps[t.next], playback.t0 + t.next * playback.dur, playback.dur);
+        t.next++;
+      }
+      // 鳴り終わった予約ボイスは台帳側で消える。参照だけ間引く
+      if (t.st.score.nodes.length > 256) t.st.score.nodes = t.st.score.nodes.filter(v => liveVoices.has(v));
+      const cur = Math.min(uiStep, steps.length - 1);
+      if (uiStep >= 0 && cur !== t.uiStep) {
+        // ロール用ブロックは表示範囲（直近）だけ。飛んだステップは作らない
+        const from = Math.max(t.uiStep + 1, uiStep - 2, 0);
+        for (let i = from; i <= cur; i++) {
+          const step = steps[i];
+          const age = (uiStep - i) * playback.dur;
+          step.bits.forEach((b, k) => {
+            if (!b) return;
+            const cellDur = step.cells && step.cells[k] >= "1" && step.cells[k] <= "9"
+              ? Number(step.cells[k]) : 1;
+            const arr = t.st.laneBlocks[k];
+            arr.push({ s: nowPerf - age, e: nowPerf - age + cellDur * playback.dur });
+            if (arr.length > 512) arr.splice(0, arr.length - 512);
+          });
+        }
+        t.uiStep = cur;
+        highlightStep(t.st, cur);
+        if (t.msgStep !== cur && (cur % 4 === 0 || playback.dur >= 0.25)) {
+          t.msgStep = cur;
+          if (t.st.score.el) t.st.score.el.msg.textContent = (cur + 1) + " / " + steps.length;
+        }
+      }
+    });
+    if (now >= playback.t0 + playback.endBeat * playback.dur + 0.1) {
+      const done = playback.targets;
+      clearInterval(playback.timer);
+      playback = null;
+      done.forEach(t => {
+        t.st.score.nodes = [];
+        t.st.score.playing = false;
+        if (t.st.score.el) t.st.score.el.msg.textContent = "再生終了";
+      });
+    }
+  }
+  function stopPlayback() {
+    if (!playback) return;
+    clearInterval(playback.timer);
+    playback = null;
+  }
+
   function stopScoreSet(st, msg) {
     st.score.playing = false;
+    if (playback) {
+      playback.targets = playback.targets.filter(t => t.st !== st);
+      if (!playback.targets.length) stopPlayback();
+    }
     // 即停止は破裂音になるので、鳴っている音は短くフェードして止める
     if (ctx) st.score.nodes.forEach(v => fadeOutVoice(v, ctx.currentTime, true));
     st.score.nodes = [];
@@ -1961,7 +2104,7 @@
   function playAllScores(master) {
     resetFollowBeat();
     if (!master) master = sets[0];
-    const parsedAll = sets.map(st => ({ st, parsed: parseScore(st.score.text) }));
+    const parsedAll = sets.map(st => ({ st, parsed: parsedOf(st) }));
     const targets = parsedAll.filter(p => !p.parsed.error && p.parsed.steps.length);
     // 1セットのエラーで他を止めない。エラーはそのセットにだけ表示する。
     parsedAll.forEach(p => {
@@ -1976,63 +2119,25 @@
     ensureCtx();
     if (ctx.state === "suspended") ctx.resume();
     const bpm = Math.min(MAX_BPM, Math.max(30, Number(master.score.bpm) || 120));
-    const t0 = ctx.currentTime + 0.05;
+    const dur = 60 / bpm;
+    let endBeat = 0;
+    const pbTargets = targets.map(p => {
+      p.st.score.playing = true;
+      p.st.score.nodes = [];
+      let end = p.parsed.steps.length;
+      p.parsed.steps.forEach((step, i) => { end = Math.max(end, i + (step.dur || 1)); });
+      endBeat = Math.max(endBeat, end);
+      return { st: p.st, parsed: p.parsed, next: 0, uiStep: -1, msgStep: -1 };
+    });
     sharedCursor = 0;
-    targets.forEach(p => scheduleScoreSet(p.st, p.parsed, t0, bpm));
+    playback = { t0: ctx.currentTime + 0.05, dur, endBeat, timer: null, targets: pbTargets };
+    playbackTick();
+    playback.timer = setInterval(playbackTick, 25);
   }
 
   function stopAllScores(master) {
+    stopPlayback();
     sets.forEach(st => stopScoreSet(st, st === master ? "停止しました" : null));
-  }
-
-  function scheduleScoreSet(st, parsed, t0, bpm) {
-    st.score.playing = true;
-    const dur = 60 / bpm;
-    let endBeat = parsed.steps.length;
-    parsed.steps.forEach((step, i) => {
-      const bits = step.bits;
-      const semis = semisFor(st, bits[0] * 1 + bits[1] * 2 + bits[2] * 4, !!bits[3]);
-      if (!semis.length) return; // 休符（前の延長ノーツはこの上でも鳴り続ける）
-      const s0 = t0 + i * dur;
-      // 延長ノーツは数字の拍数ぶん伸ばす。次の音が先に来たら重なって鳴る。
-      const noteDur = dur * (step.dur || 1);
-      endBeat = Math.max(endBeat, i + (step.dur || 1));
-      const vol = 0.25 / Math.sqrt(semis.length);
-      semis.forEach(semi => {
-        const o = ctx.createOscillator(), g = ctx.createGain();
-        o.type = "triangle";
-        o.frequency.value = BASE * Math.pow(2, semi / 12);
-        const attack = Math.min(0.01, noteDur * 0.3);
-        g.gain.setValueAtTime(0.0001, s0);
-        g.gain.linearRampToValueAtTime(vol, s0 + attack);
-        g.gain.setValueAtTime(vol, Math.max(s0 + attack, s0 + noteDur - Math.min(releaseSec, noteDur * 0.5)));
-        g.gain.exponentialRampToValueAtTime(0.0001, s0 + noteDur);
-        o.connect(g).connect(masterGain);
-        o.start(s0);
-        o.stop(s0 + noteDur + 0.05);
-        st.score.nodes.push(registerVoice({ o, g, vol, start: s0 }));
-      });
-    });
-    const total = parsed.steps.length;
-    parsed.steps.forEach((step, i) => {
-      st.score.timers.push(setTimeout(() => {
-        highlightStep(st, i);
-        st.score.el.msg.textContent = (i + 1) + " / " + total;
-        // ロールにも出す。ブロックの長さはセルごとの拍数に比例する
-        const now = performance.now() / 1000;
-        step.bits.forEach((b, k) => {
-          if (!b) return;
-          const cellDur = step.cells && step.cells[k] >= "1" && step.cells[k] <= "9"
-            ? Number(step.cells[k]) : 1;
-          st.laneBlocks[k].push({ s: now, e: now + cellDur * dur });
-        });
-      }, i * dur * 1000));
-    });
-    st.score.timers.push(setTimeout(() => {
-      st.score.nodes = [];
-      st.score.playing = false;
-      st.score.el.msg.textContent = "再生終了";
-    }, endBeat * dur * 1000 + 100));
   }
 
   // ---------- レーン表示（セットごと。セット数で形式は変えない） ----------
@@ -2100,21 +2205,25 @@
     return view;
   }
 
+  const laneDpr = () => Math.min(1.5, window.devicePixelRatio || 1);
   function sizeLaneCanvases() {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = laneDpr();
     const canvases = [];
     sets.forEach(st => { if (st.lane) canvases.push(st.lane.kb, st.lane.cv); });
     canvases.forEach(c => {
       if (!c) return;
       const r = c.getBoundingClientRect();
       if (!r.width || !r.height) return;
-      c.width = Math.round(r.width * dpr);
-      c.height = Math.round(r.height * dpr);
+      if (c.width !== Math.round(r.width * dpr) || c.height !== Math.round(r.height * dpr)) {
+        c.width = Math.round(r.width * dpr);
+        c.height = Math.round(r.height * dpr);
+        c._kbSig = null;
+      }
     });
   }
 
   function ctxOf(c) {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = laneDpr();
     const ctx2 = c.getContext("2d");
     ctx2.setTransform(dpr, 0, 0, dpr, 0, 0);
     return { ctx: ctx2, w: c.width / dpr, h: c.height / dpr };
@@ -2181,7 +2290,9 @@
       g.fillStyle = "#1b1c21";
       g.fillRect(x + 2, 0, laneW - 4, h);
       const arr = st.laneBlocks[k];
-      while (arr.length && arr[0].e !== null && now - arr[0].e > h / pps + 1) arr.shift();
+      let drop = 0;
+      while (drop < arr.length && arr[drop].e !== null && now - arr[drop].e > h / pps + 1) drop++;
+      if (drop) arr.splice(0, drop);
       g.fillStyle = LANE_COLORS[k];
       arr.forEach(b => {
         const end = b.e === null ? now : b.e;
@@ -2201,8 +2312,18 @@
     if (!active) return;
     const now = performance.now() / 1000;
     sets.forEach(st => {
-      drawLaneKeyboard(st);
-      drawLanes(st, now);
+      // 鍵盤は押下状態が変わったときだけ描き直す（自動再生中は静止画）
+      const kbSig = st.held.join("") + "|" + st.scale + "|" + st.transpose + "|" + (st.chord ? 1 : 0);
+      if (st.lane && st.lane.kb._kbSig !== kbSig) {
+        st.lane.kb._kbSig = kbSig;
+        drawLaneKeyboard(st);
+      }
+      // ロールはブロックがある間だけ。空になったら1回だけ消して止まる
+      const hasBlocks = st.laneBlocks.some(a => a.length);
+      if (hasBlocks || st._laneWasBusy) {
+        drawLanes(st, now);
+        st._laneWasBusy = st.laneBlocks.some(a => a.length);
+      }
     });
     laneRaf = requestAnimationFrame(drawLaneFrame);
   }
