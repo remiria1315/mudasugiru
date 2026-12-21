@@ -145,6 +145,7 @@
   // 設定データ（保存形式）を現在のセットへ反映する。設定読み込みと譜面ストア共用
   function applyData(d) {
     if (typeof d.volume === "number") setVolume(d.volume, false);
+    if (typeof d.release === "number") setRelease(d.release, false);
     setNumSets(Number(d.numSets) || 1);
     const legacyScore = typeof d.score === "string" ? d.score : null; // 旧形式（楽譜が1つ）
     (d.sets || []).slice(0, numSets).forEach((s, i) => {
@@ -167,6 +168,7 @@
     return {
       numSets,
       volume: volumePct,
+      release: releaseSec,
       sets: sets.map(st => ({
         scale: st.scale,
         transpose: st.transpose,
@@ -601,6 +603,9 @@
   let masterGain = null;
   let volumePct = 100;
   let volumeUi = null;
+  // リリース（離鍵後の余韻の長さ）。すぐ止まると気持ち悪いので既定0.3秒。
+  let releaseSec = 0.3;
+  let releaseUi = null;
   function ensureCtx() {
     if (!ctx) {
       ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -640,15 +645,47 @@
     slider.addEventListener("input", () => setVolume(slider.value, true));
     row.appendChild(label);
     row.appendChild(slider);
+    const rLabel = document.createElement("span");
+    rLabel.className = "kp-ink";
+    rLabel.textContent = "リリース " + releaseSec.toFixed(2) + "s";
+    const rSlider = document.createElement("input");
+    rSlider.type = "range"; rSlider.min = 0.05; rSlider.max = 2; rSlider.step = 0.05;
+    rSlider.value = releaseSec;
+    rSlider.style.cssText = "width:140px;";
+    rSlider.addEventListener("input", () => setRelease(rSlider.value, true));
+    row.appendChild(rLabel);
+    row.appendChild(rSlider);
     anchor.parentNode.insertBefore(row, anchor);
     volumeUi = { row, label, slider };
+    releaseUi = { label: rLabel, slider: rSlider };
+  }
+  function setRelease(sec, persist) {
+    const v = Number(sec);
+    releaseSec = Math.min(2, Math.max(0.05, isFinite(v) && v > 0 ? v : 0.3));
+    if (releaseUi) {
+      releaseUi.slider.value = releaseSec;
+      releaseUi.label.textContent = "リリース " + releaseSec.toFixed(2) + "s";
+    }
+    if (persist) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(currentData())); } catch (e) {}
+    }
   }
 
   // 破裂音対策: アタックは setTargetAtTime で滑らかに立ち上げ、
-  // リリースは現在値から最低40msの音長＋60msのフェードで落とす。
+  // リリースは現在値から最低40msの音長＋リリース設定ぶんのフェードで落とす。
   // 短く押しすぎても、ゲインが急に切れてプチッと鳴らない。
-  const RELEASE_SEC = 0.06;
   const MIN_NOTE_SEC = 0.04;
+  // 鳴っている全ボイスの台帳。どの経路で作られた音も、ここに載っていれば
+  // releaseAll（フォーカス喪失・モード終了）で必ず止められる。
+  const liveVoices = new Set();
+  function registerVoice(v) {
+    liveVoices.add(v);
+    v.o.onended = () => {
+      liveVoices.delete(v);
+      try { v.g.disconnect(); } catch (e) {}
+    };
+    return v;
+  }
   function holdGain(g, t) {
     if (g.gain.cancelAndHoldAtTime) g.gain.cancelAndHoldAtTime(t);
     else {
@@ -657,30 +694,49 @@
     }
   }
   function fadeOutVoice(v, t, force) {
+    if (v.fading) return; // 二重に止めに行かない（stop の上書きで止まらなくなるのを防ぐ）
+    v.fading = true;
     const rel = force ? t : Math.max(t, (v.start || t) + MIN_NOTE_SEC);
+    // 強制停止（フォーカス喪失等）は長く引きずらない。ただし急停止はしない。
+    const fade = force ? Math.min(releaseSec, 0.2) : releaseSec;
     holdGain(v.g, t);
-    v.g.gain.exponentialRampToValueAtTime(0.0001, rel + RELEASE_SEC);
-    try { v.o.stop(rel + RELEASE_SEC + 0.03); } catch (e) {}
+    v.g.gain.exponentialRampToValueAtTime(0.0001, rel + fade);
+    try { v.o.stop(rel + fade + 0.03); } catch (e) {}
+    // stop が効かなかった場合（先に遅い stop が入っていた等）でも、
+    // ゲインを切り離して確実に無音化する見張り。
+    const waitMs = Math.max(0, (rel + fade + 0.15 - (ctx ? ctx.currentTime : t)) * 1000);
+    setTimeout(() => {
+      liveVoices.delete(v);
+      try { v.g.disconnect(); } catch (e) {}
+      try { v.o.stop(); } catch (e) {}
+    }, waitMs);
   }
   function stopNote(st, force) {
-    if (!st.cur) {
-      if (force && st.sustain && ctx) {
-        const t = ctx.currentTime;
-        (st.sustain.voices || []).forEach(v => fadeOutVoice(v, t, true));
-      }
-      if (force) st.sustain = null;
+    if (!ctx) { st.cur = null; if (force) st.sustain = null; return; }
+    const t = ctx.currentTime;
+    const sustainVoices = (st.sustain && st.sustain.voices) || [];
+    const curIsSustain = !!st.cur && st.cur.length > 0 &&
+      st.cur.every(v => sustainVoices.includes(v));
+    if (force) {
+      // 現在の音も、鳴らし切り中の延長ノーツも全部止める
+      const all = new Set([].concat(st.cur || [], sustainVoices));
+      all.forEach(v => fadeOutVoice(v, t, true));
+      st.cur = null;
+      st.sustain = null;
       return;
     }
-    // 延長ノーツが鳴っている間は、離鍵で止めずに鳴らし切る。
-    // 次の音を押したら古い音はそのまま残して重ねる（force のときだけ止める）。
-    if (st.sustain && ctx && ctx.currentTime < st.sustain.until && !force) {
+    if (!st.cur) return; // 延長ノーツはスケジュール済みエンベロープで鳴り切る
+    // 延長ノーツ自体が現在の音なら、離鍵で止めずに鳴らし切る。
+    if (curIsSustain && t < st.sustain.until) {
       st.cur = null;
       return;
     }
-    const t = ctx.currentTime;
-    st.cur.forEach(v => fadeOutVoice(v, t, force));
+    // 延長中に重ねて押した新しい音は、離鍵でちゃんと止める。
+    // （以前はここが延長中扱いで素通りし、速く弾くと音が永遠に残った）
+    st.cur.forEach(v => fadeOutVoice(v, t, false));
     st.cur = null;
-    st.sustain = null;
+    // 延長ノーツ側はまだ鳴っているかもしれないので追跡は残す
+    if (!st.sustain || t >= st.sustain.until) st.sustain = null;
   }
 
   // 現在鳴っている音を beats 拍ぶん伸ばす（譜面の数字セル用）。
@@ -690,8 +746,9 @@
     const bpm = Math.min(300, Math.max(30, Number(st.score.bpm) || 120));
     const t = ctx.currentTime;
     const end = t + beats * 60 / bpm;
-    const decayStart = Math.max(t + 0.03, end - Math.min(0.1, beats * 60 / bpm * 0.1));
+    const decayStart = Math.max(t + 0.03, end - Math.min(releaseSec, beats * 60 / bpm * 0.5));
     st.cur.forEach(v => {
+      if (v.fading) return;
       const vol = v.vol || 0.25;
       holdGain(v.g, t);
       v.g.gain.linearRampToValueAtTime(vol, Math.min(t + 0.015, decayStart));
@@ -706,12 +763,21 @@
     show(st);
     // 延長中は、キーを離していく途中の形では鳴らし直さない。
     // 新しく押したときだけ次の音を重ねて鳴らす。
+    // ただし現在の音が延長ノーツより新しい音なら素通りしない
+    // （素通りすると、その音を止める機会が無くなって永遠に鳴る）。
+    const curIsSustain = !st.cur || (st.sustain && st.cur.every(v => st.sustain.voices.includes(v)));
     if (pressedKey === undefined && st.sustain && ctx && ctx.currentTime < st.sustain.until &&
+        curIsSustain &&
         st.held.every((h, k) => !h || st.sustain.bits[k])) {
       return;
     }
     stopNote(st);
     if (!st.held.some(Boolean)) return;
+    // 離鍵で延長ノーツの形に戻っただけなら鳴らし直さない（延長側が鳴っている）
+    if (pressedKey === undefined && st.sustain && ctx && ctx.currentTime < st.sustain.until &&
+        st.held.every((h, k) => !h || st.sustain.bits[k])) {
+      return;
+    }
     const semis = heldSemis(st);
     if (!semis.length) return;
     ensureCtx();
@@ -725,7 +791,7 @@
       g.gain.setTargetAtTime(vol, t, 0.004);
       o.connect(g).connect(masterGain);
       o.start(t);
-      return { o, g, vol, start: t };
+      return registerVoice({ o, g, vol, start: t });
     });
   }
 
@@ -756,6 +822,8 @@
       show(st);
       stopNote(st, true);
     });
+    // 台帳に残っている音（追跡から外れた延長・自動再生含む）も全部止める
+    if (ctx) liveVoices.forEach(v => fadeOutVoice(v, ctx.currentTime, true));
   }
 
   function onKeyDown(e) {
@@ -1191,12 +1259,12 @@
         const attack = Math.min(0.01, noteDur * 0.3);
         g.gain.setValueAtTime(0.0001, s0);
         g.gain.linearRampToValueAtTime(vol, s0 + attack);
-        g.gain.setValueAtTime(vol, Math.max(s0 + attack, s0 + noteDur - RELEASE_SEC));
+        g.gain.setValueAtTime(vol, Math.max(s0 + attack, s0 + noteDur - Math.min(releaseSec, noteDur * 0.5)));
         g.gain.exponentialRampToValueAtTime(0.0001, s0 + noteDur);
         o.connect(g).connect(masterGain);
         o.start(s0);
         o.stop(s0 + noteDur + 0.05);
-        st.score.nodes.push({ o, g, vol, start: s0 });
+        st.score.nodes.push(registerVoice({ o, g, vol, start: s0 }));
       });
     });
     const total = parsed.steps.length;
@@ -1502,6 +1570,8 @@
     _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, parseMini, applyMini, isMini: () => mini,
       beatState: () => ({ latched: beatLatched, latchedCursor: beatLatchedCursor, timer: beatTimer !== null }),
       getVolume: () => volumePct, setVolume,
+      getRelease: () => releaseSec, setRelease,
+      liveVoiceCount: () => liveVoices.size,
       sizeLongTails },
   };
 })();
