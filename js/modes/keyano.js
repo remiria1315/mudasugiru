@@ -34,6 +34,7 @@
   const MAX_SETS = 4;
   const STORAGE_KEY = "fourKeyPianoSettings";
   const SCORE_STORE_KEY = "fourKeyPianoScores";
+  const SCORE_SEEDED_KEY = "fourKeyPianoScoresSeeded"; // 投入済みデフォルト名。消した譜面を復活させないため
   const LANE_COLORS = ["#c94a3c", "#4470cc", "#e0b84f", "#4f9a5a"];
   const PAD_TEXT = ["#ffffff", "#ffffff", "#1a1a1a", "#ffffff"];
   const KB_WHITE = 14;
@@ -256,14 +257,56 @@
       }
     };
   }
-  // ストアが未作成のときだけデフォルト（きらきら星）を入れる。
-  // ユーザーが全部消した後（空配列が保存済み）は再投入しない。
+  // 例のあれ（Never Gonna Give You Up サビ、Cメジャー、BPM113）。
+  // 左コード Fmaj7-G7-Em7-Am7（2拍ずつ）、右メロディ。全48ステップ。
+  const RICK_CHORD = [
+    "__22", "____", "2_22", "____", "22_2", "____", "_222", "____", "====",
+    "__22", "____", "2_22", "____", "22_2", "____", "_222", "____", "====",
+    "__22", "____", "2_22", "____", "22_2", "____", "_222", "____", "====",
+    "__22", "____", "2_22", "____", "22_2", "____", "_222", "____", "====",
+    "__22", "____", "2_22", "____", "22_2", "____", "_222", "____", "====",
+    "__22", "____", "2_22", "____", "22_2", "____", "_222", "____"
+  ].join("\n");
+  const RICK_MELODY = [
+    "#_#_", "_##_", "#__#", "_##_", "##_#", "##_#", "_2_2", "____", "====",
+    "#_#_", "_##_", "#__#", "_##_", "_#_#", "_#_#", "#__#", "_22_", "====",
+    "#_#_", "_##_", "#__#", "_##_", "_#_#", "###_", "#_#_", "2__2", "====",
+    "#_#_", "_##_", "#__#", "_##_", "##_#", "##_#", "_2_2", "____", "====",
+    "#_#_", "_##_", "#__#", "_##_", "#_##", "###_", "#__#", "_22_", "====",
+    "#_#_", "_##_", "#__#", "_##_", "_#_#", "###_", "#_#_", "2__2"
+  ].join("\n");
+  function rickEntry() {
+    return {
+      name: "例のあれ",
+      savedAt: 0,
+      data: {
+        numSets: 2,
+        sets: [
+          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(0), score: RICK_CHORD, bpm: 113, auto: true, chord: true },
+          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(1), score: RICK_MELODY, bpm: 113, auto: true, chord: false }
+        ]
+      }
+    };
+  }
+  function seededNames() {
+    try {
+      const d = JSON.parse(localStorage.getItem(SCORE_SEEDED_KEY) || "[]");
+      return Array.isArray(d) ? d.filter(n => typeof n === "string") : [];
+    } catch (e) { return []; }
+  }
+  function markSeeded(names) {
+    try { localStorage.setItem(SCORE_SEEDED_KEY, JSON.stringify(names)); } catch (e) {}
+  }
+  // ストア未作成時はデフォルト（きらきら星・例のあれ）を入れる。
+  // 既存ストアには未投入のデフォルトだけ追加する。投入済みフラグがある
+  // 名前は、ユーザーが消していても復活させない。同名のユーザー譜面は上書きしない。
   function loadScoreStore() {
     let raw = null;
     try { raw = localStorage.getItem(SCORE_STORE_KEY); } catch (e) { return []; }
     if (raw === null) {
-      const seed = [twinkleEntry()];
+      const seed = [twinkleEntry(), rickEntry()];
       try { localStorage.setItem(SCORE_STORE_KEY, JSON.stringify(seed)); } catch (e) {}
+      markSeeded(seed.map(e => e.name));
       return seed;
     }
     try {
@@ -288,6 +331,16 @@
           migrated = true;
         }
       });
+      // 例のあれが未投入なら既存ストアへ追加する（同名があれば上書きしない）。
+      // 投入済みフラグを立てるので、後で消しても復活しない。
+      const seeded = seededNames();
+      if (!seeded.includes("例のあれ")) {
+        if (!list.some(e => e.name === "例のあれ")) {
+          list.push(rickEntry());
+          migrated = true;
+        }
+        markSeeded(seeded.concat("例のあれ"));
+      }
       if (migrated) {
         try { localStorage.setItem(SCORE_STORE_KEY, JSON.stringify(list)); } catch (e) {}
       }
