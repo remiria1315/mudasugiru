@@ -145,7 +145,8 @@
   const MIDI_OUT_KEY = "fourKeyPianoMidiOut";
   const midiOut = { access: null, output: null, enabled: false, velocity: 100,
     channels: [], deviceName: "", ui: null, ledger: new Map(),
-    quantize: 0, quantizeBpm: 0, qAnchor: null }; // quantize: 0=OFF / 拍単位, quantizeBpm: 0=セットBPM追従
+    quantize: 0, quantizeBpm: 0, qAnchor: null,
+    settleMs: 40 }; // quantize: 0=OFF / 拍単位, quantizeBpm: 0=セットBPM追従, settleMs: 形が落ち着くまでの入力待ち
   try {
     const saved = JSON.parse(localStorage.getItem(MIDI_OUT_KEY) || "null");
     if (saved) {
@@ -155,6 +156,8 @@
       midiOut.enabled = !!saved.enabled;
       midiOut.quantize = [0, 1, 0.5, 0.25, 0.125].includes(Number(saved.quantize)) ? Number(saved.quantize) : 0;
       midiOut.quantizeBpm = Math.min(400, Math.max(0, Number(saved.quantizeBpm) || 0));
+      midiOut.settleMs = saved.settleMs == null ? 40
+        : Math.min(200, Math.max(0, Number(saved.settleMs) || 0));
     }
   } catch (e) {}
   function midiChannelOf(i) {
@@ -165,7 +168,8 @@
     try { localStorage.setItem(MIDI_OUT_KEY, JSON.stringify({
       velocity: midiOut.velocity, channels: midiOut.channels,
       deviceName: midiOut.deviceName, enabled: midiOut.enabled,
-      quantize: midiOut.quantize, quantizeBpm: midiOut.quantizeBpm })); } catch (e) {}
+      quantize: midiOut.quantize, quantizeBpm: midiOut.quantizeBpm,
+      settleMs: midiOut.settleMs })); } catch (e) {}
   }
   function midiStatus(msg) { if (midiOut.ui) midiOut.ui.status.textContent = msg; }
   function midiSend(bytes, ts) {
@@ -213,12 +217,62 @@
     const target = new Set((semis || []).map(semi => Math.min(127, Math.max(0, 60 + Math.round(semi)))));
     if (st._midiSustainTimer) { clearTimeout(st._midiSustainTimer); st._midiSustainTimer = null; }
     const grid = midiQuantizeGridMs();
-    if (!grid || !midiOut.enabled || !midiOut.output) {
+    if (!midiOut.enabled || !midiOut.output) {
       if (st._midiQTimer) { clearTimeout(st._midiQTimer); st._midiQTimer = null; }
       st._midiQPending = null;
+      if (st._midiSettleTimer) { clearTimeout(st._midiSettleTimer); st._midiSettleTimer = null; }
+      st._midiSettlePending = null;
       midiApplySet(st, target);
       return;
     }
+    if (!grid) {
+      // 入力待ち（形の落ち着き待ち）: _##_ のように2キーを少しずらして押すと、
+      // 中間の形（_#__）が先に送られてDAWのステップ入力で2個追加されてしまう。
+      // 最初の変化から settleMs の間は形変化を溜め、最終形の差分だけを
+      // 同一タイムスタンプで一度に送る。クオンタイズON時はそちらが優先。
+      const settle = Math.min(200, Math.max(0, Number(midiOut.settleMs) || 0));
+      if (!settle) {
+        if (st._midiSettleTimer) { clearTimeout(st._midiSettleTimer); st._midiSettleTimer = null; }
+        st._midiSettlePending = null;
+        midiApplySet(st, target);
+        return;
+      }
+      const prevS = st._midiSettlePending;
+      if (prevS) {
+        // 窓は最初の変化から固定（連打で無限に遅れない）。最終形だけ上書きし、
+        // 窓の中で全部離した短押し用に最大の形（peak）も覚えておく。
+        prevS.target = target;
+        if (target.size >= (prevS.peak ? prevS.peak.size : 0)) prevS.peak = target;
+        return;
+      }
+      const deadline = performance.now() + settle;
+      st._midiSettlePending = { target, peak: target.size ? target : null, deadline };
+      st._midiSettleTimer = setTimeout(() => {
+        st._midiSettleTimer = null;
+        const pend = st._midiSettlePending;
+        st._midiSettlePending = null;
+        if (!pend) return;
+        // 窓の中で押して全部離した短押しは、最大の形を鳴らしてから止める
+        // （ステップ入力に1個だけ残り、鳴りっぱなしにもならない）
+        const shape = pend.target.size ? pend.target
+          : (!(st._midiNotes && st._midiNotes.size) && pend.peak ? pend.peak : pend.target);
+        midiApplySet(st, shape, pend.deadline);
+        if (!pend.target.size && shape.size) {
+          st._midiSettlePending = { target: new Set(), peak: null,
+            deadline: pend.deadline + Math.max(30, settle) };
+          st._midiSettleTimer = setTimeout(() => {
+            st._midiSettleTimer = null;
+            const p2 = st._midiSettlePending;
+            st._midiSettlePending = null;
+            if (p2) midiApplySet(st, p2.target, p2.deadline);
+          }, Math.max(30, settle));
+        }
+      }, settle);
+      return;
+    }
+    // クオンタイズが優先: 入力待ちの溜めは破棄する
+    if (st._midiSettleTimer) { clearTimeout(st._midiSettleTimer); st._midiSettleTimer = null; }
+    st._midiSettlePending = null;
     const now = performance.now();
     if (midiOut.qAnchor === null) midiOut.qAnchor = now;
     // 境界が近すぎる（グリッドの25%未満）ときは次の境界へ送り、ずれた押下を拾う
@@ -257,6 +311,8 @@
     sets.forEach(st => {
       if (st._midiQTimer) { clearTimeout(st._midiQTimer); st._midiQTimer = null; }
       st._midiQPending = null;
+      if (st._midiSettleTimer) { clearTimeout(st._midiSettleTimer); st._midiSettleTimer = null; }
+      st._midiSettlePending = null;
     });
   }
   function midiPanic() {
@@ -447,19 +503,30 @@
       : Math.min(400, Math.max(20, Number(sets[0] && sets[0].score && sets[0].score.bpm) || 120));
     qBpmInp.title = "クオンタイズのテンポ（初期値はセット1のBPM）";
     qBpmL.appendChild(qBpmInp);
+    const settleL = document.createElement("label");
+    settleL.appendChild(document.createTextNode("入力待ち "));
+    const settleInp = document.createElement("input");
+    settleInp.type = "number"; settleInp.min = 0; settleInp.max = 200; settleInp.step = 5;
+    settleInp.style.cssText = "width:56px;";
+    settleInp.value = midiOut.settleMs;
+    settleInp.title = "形が落ち着くまで待ってから最終形だけ送ります（ms）。" +
+      "_##_ のような2キー押しで中間の形がDAWのステップ入力に残るのを防ぎます。0で無効";
+    settleL.appendChild(settleInp);
+    settleL.appendChild(document.createTextNode(" ms"));
     const qNote = document.createElement("span");
     qNote.className = "kp-ink";
     qNote.style.cssText = "font-size:12px;";
-    qNote.textContent = "手弾きのみ・最大1グリッド遅延";
+    qNote.textContent = "手弾きのみ・クオンタイズ時は最大1グリッド遅延";
     qRow.appendChild(qL);
     qRow.appendChild(qBpmL);
+    qRow.appendChild(settleL);
     qRow.appendChild(qNote);
     box.appendChild(row);
     box.appendChild(qRow);
     box.appendChild(chanRow);
     box.appendChild(status);
     anchor.parentNode.insertBefore(box, anchor);
-    midiOut.ui = { box, enableCb, deviceSel, velSlider, velText, status, chanRow, numSetsInp, qSel, qBpmInp };
+    midiOut.ui = { box, enableCb, deviceSel, velSlider, velText, status, chanRow, numSetsInp, qSel, qBpmInp, settleInp };
     enableCb.addEventListener("change", async () => {
       midiOut.enabled = enableCb.checked;
       saveMidiOut();
@@ -495,6 +562,12 @@
       midiOut.quantizeBpm = Math.min(400, Math.max(20, Number(qBpmInp.value) || 120));
       qBpmInp.value = midiOut.quantizeBpm;
       midiOut.qAnchor = null; // 位相を取り直す
+      saveMidiOut();
+    });
+    settleInp.addEventListener("change", () => {
+      midiPanic(); // 溜まっている形と鳴っている音を切ってから切り替える
+      midiOut.settleMs = Math.min(200, Math.max(0, Number(settleInp.value) || 0));
+      settleInp.value = midiOut.settleMs;
       saveMidiOut();
     });
     renderMidiChannels();
@@ -3910,10 +3983,12 @@
     midiOut.quantize = 0;
     midiOut.quantizeBpm = 0;
     midiOut.qAnchor = null;
+    midiOut.settleMs = 40;
     if (midiOut.ui) {
       midiOut.ui.velSlider.value = 100;
       midiOut.ui.velText.textContent = "ベロシティ 100";
       if (midiOut.ui.qSel) midiOut.ui.qSel.value = "0";
+      if (midiOut.ui.settleInp) midiOut.ui.settleInp.value = 40;
       if (midiOut.ui.qBpmInp) midiOut.ui.qBpmInp.value =
         Math.min(400, Math.max(20, Number(sets[0] && sets[0].score && sets[0].score.bpm) || 120));
     }
