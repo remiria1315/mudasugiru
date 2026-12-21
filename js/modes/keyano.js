@@ -492,7 +492,7 @@
     qRow.className = "kp-midi-quantize";
     qRow.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;";
     const qL = document.createElement("label");
-    qL.appendChild(document.createTextNode("クオンタイズ "));
+    qL.appendChild(document.createTextNode("クオンタイズ（既定OFF） "));
     const qSel = document.createElement("select");
     [[0, "OFF"], [1, "1拍"], [0.5, "0.5拍"], [0.25, "0.25拍"], [0.125, "0.125拍"]].forEach(([v, t]) => {
       const o = document.createElement("option");
@@ -544,10 +544,11 @@
     qNote.className = "kp-ink";
     qNote.style.cssText = "font-size:12px;";
     qNote.textContent = "手弾きのみ・最小音長未満の形は無視（その分遅延）";
+    // 最小音長が主役。クオンタイズは既定OFFで後ろに置く
+    qRow.appendChild(minNoteL);
+    qRow.appendChild(settleL);
     qRow.appendChild(qL);
     qRow.appendChild(qBpmL);
-    qRow.appendChild(settleL);
-    qRow.appendChild(minNoteL);
     qRow.appendChild(minNoteQL);
     qRow.appendChild(qNote);
     box.appendChild(row);
