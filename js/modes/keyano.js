@@ -228,6 +228,35 @@
     catch (e) { flash("譜面ストアに保存できませんでした"); return false; }
   }
 
+  // 譜面ストアの読み込みは現在のセットへその場で反映する。
+  // セット数は変えない（足りなければ何も変えずに知らせる）し、再構築もしないので
+  // キー割り当てや、譜面より多い分のセットの設定は消えない。
+  function loadScoreEntry(entry) {
+    const d = (entry && entry.data) || {};
+    const entrySets = Array.isArray(d.sets) ? d.sets : [];
+    const required = Math.min(MAX_SETS, Math.max(1, Number(d.numSets) || entrySets.length || 1, entrySets.length));
+    if (numSets < required) {
+      flash("セット数が足りません（必要: " + required + "）");
+      return false;
+    }
+    entrySets.slice(0, required).forEach((s, i) => {
+      const st = sets[i];
+      if (!st || !s) return;
+      stopScoreSet(st);
+      if (SCALES[s.scale]) st.scale = s.scale;
+      if (typeof s.transpose === "number") st.transpose = Math.min(12, Math.max(-12, s.transpose));
+      if (typeof s.score === "string") st.score.text = s.score;
+      if (s.bpm) st.score.bpm = Math.min(300, Math.max(30, Number(s.bpm) || 120));
+      if (typeof s.auto === "boolean") st.score.auto = s.auto;
+      if (typeof s.chord === "boolean") st.chord = s.chord;
+      // キー割り当て（st.map）は現在の設定を保持する
+      applyToUi(st);
+    });
+    sharedCursor = 0;
+    syncCursors();
+    return true;
+  }
+
   let storeUi = null;
   function buildScoreStore() {
     const anchor = $("kp-sets");
@@ -297,9 +326,7 @@
       loadBtn.type = "button";
       loadBtn.textContent = "読み込み";
       loadBtn.addEventListener("click", () => {
-        sets.forEach(st => stopScoreSet(st));
-        applyData(entry.data);
-        flash("譜面「" + entry.name + "」を読み込みました");
+        if (loadScoreEntry(entry)) flash("譜面「" + entry.name + "」を読み込みました");
       });
       const delBtn = document.createElement("button");
       delBtn.type = "button";
@@ -351,7 +378,13 @@
         map: defaultMap(s), scale: SCALE_NAMES[0], transpose: 0,
         score: { text: "", bpm: 120, auto: true, timers: [], nodes: [], el: null, cursor: 0, playing: false }
       };
-      if (prev[s]) st.chord = !!prev[s].chord;
+      if (prev[s]) {
+        // セット数を変えても既存セットの設定は保持する
+        st.chord = !!prev[s].chord;
+        if (SCALES[prev[s].scale]) st.scale = prev[s].scale;
+        st.transpose = prev[s].transpose || 0;
+        if (Array.isArray(prev[s].map)) st.map = prev[s].map.slice();
+      }
       if (prev[s] && prev[s].score) {
         st.score.text = prev[s].score.text;
         st.score.bpm = prev[s].score.bpm;
@@ -369,7 +402,7 @@
       SCALE_NAMES.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; sel.appendChild(o); });
       sel.addEventListener("change", e => { st.scale = e.target.value; rebuildKb(st); show(st); });
       const tr = document.createElement("input");
-      tr.type = "number"; tr.min = -12; tr.max = 12; tr.value = 0; tr.style.cssText = "width:48px;";
+      tr.type = "number"; tr.min = -12; tr.max = 12; tr.value = st.transpose; tr.style.cssText = "width:48px;";
       tr.addEventListener("change", e => {
         let v = parseInt(e.target.value, 10); if (isNaN(v)) v = 0;
         st.transpose = Math.min(12, Math.max(-12, v)); e.target.value = st.transpose; rebuildKb(st); show(st);
@@ -1096,6 +1129,6 @@
       if (cw) cw.style.display = "";
     },
     frame() {},
-    _test: { getCursor: () => sharedCursor, loadScoreStore, followCheck },
+    _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck },
   };
 })();
