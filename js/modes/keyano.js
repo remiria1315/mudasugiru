@@ -326,6 +326,17 @@
     velText.textContent = "ベロシティ " + midiOut.velocity;
     velL.appendChild(velText);
     velL.appendChild(velSlider);
+    // セット数（midiout専用表示。通常モードは設定欄の#kp-numSetsを使う）
+    const numSetsL = document.createElement("label");
+    numSetsL.className = "kp-midi-numsets";
+    numSetsL.style.cssText = "display:none;align-items:center;gap:4px;";
+    numSetsL.appendChild(document.createTextNode("セット数 "));
+    const numSetsInp = document.createElement("input");
+    numSetsInp.type = "number"; numSetsInp.min = 1; numSetsInp.max = MAX_SETS;
+    numSetsInp.value = numSets; numSetsInp.style.cssText = "width:52px;";
+    numSetsInp.addEventListener("input", onNumSetsInput);
+    numSetsInp.addEventListener("change", onNumSetsInput);
+    numSetsL.appendChild(numSetsInp);
     const panicBtn = document.createElement("button");
     panicBtn.type = "button";
     panicBtn.className = "kp-midi-panic";
@@ -345,12 +356,13 @@
     row.appendChild(deviceSel);
     row.appendChild(connectBtn);
     row.appendChild(velL);
+    row.appendChild(numSetsL);
     row.appendChild(panicBtn);
     box.appendChild(row);
     box.appendChild(chanRow);
     box.appendChild(status);
     anchor.parentNode.insertBefore(box, anchor);
-    midiOut.ui = { box, enableCb, deviceSel, velSlider, velText, status, chanRow };
+    midiOut.ui = { box, enableCb, deviceSel, velSlider, velText, status, chanRow, numSetsInp };
     enableCb.addEventListener("change", async () => {
       midiOut.enabled = enableCb.checked;
       saveMidiOut();
@@ -1172,6 +1184,7 @@
   function setNumSets(v) {
     numSets = Math.min(MAX_SETS, Math.max(1, v));
     $("kp-numSets").value = numSets;
+    if (midiOut.ui && midiOut.ui.numSetsInp) midiOut.ui.numSetsInp.value = numSets;
     buildSets();
   }
 
@@ -1271,7 +1284,7 @@
       kb.style.cssText = "display:flex;gap:3px;padding:6px;border-radius:12px;overflow-x:auto;max-width:100%;box-sizing:border-box;";
       box.appendChild(kb);
       const mapRow = document.createElement("div");
-      mapRow.className = "kp-sub";
+      mapRow.className = "kp-sub kp-map-row";
       mapRow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;justify-content:center;font-size:12px;";
       for (let k = 0; k < KEYS_PER_SET; k++) {
         const l = document.createElement("label");
@@ -3974,8 +3987,12 @@
       "body.kp-midiout-mode .kp-midiout { display:flex !important; flex:none !important; }",
       // MIDIデバイス選択だけ最小限残す（有効/ベロシティ/チャンネル/全音停止は隠す）
       "body.kp-midiout-mode .kp-midi-enable, body.kp-midiout-mode .kp-midi-vel, body.kp-midiout-mode .kp-midi-panic, body.kp-midiout-mode .kp-midi-chan { display:none !important; }",
-      // カードはセットヘッダー（スケール・移調・メロディ/和音）と譜面だけ
+      // カードはセットヘッダー（スケール・移調・メロディ/和音）・キー配置・譜面だけ
       "body.kp-midiout-mode .kp-card > .kp-set-head { display:flex !important; flex:none !important; padding:2px 0 !important; }",
+      "body.kp-midiout-mode .kp-card > .kp-map-row { display:flex !important; flex:none !important; padding:2px 0 !important; gap:4px !important; }",
+      "body.kp-midiout-mode .kp-map-row .kp-mapInp { width:28px !important; }",
+      // セット数はMIDI出力バーの専用入力で調節（設定欄は隠れたまま）
+      "body.kp-midiout-mode .kp-midi-numsets { display:inline-flex !important; }",
       "body.kp-midiout-mode .kp-score-head, body.kp-midiout-mode .kp-editor-bar { display:none !important; }",
     ].join("\n");
     document.head.appendChild(style);
