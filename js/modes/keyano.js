@@ -70,6 +70,25 @@
     return v + (st.held[3] ? scaleOf(st).length : 0);
   }
   function maxIdx(st) { return 7 + scaleOf(st).length; }
+  function bitsIdx(st) {
+    let v = 0;
+    for (let i = 0; i < 3; i++) if (st.held[i]) v += BIT_WEIGHT[i];
+    return v;
+  }
+  // 押下状態から鳴らす度数の一覧。メロディは1音、和音はダイアトニック三和音
+  // （ドの形=ドミソ、レの形=レファラ…）。和音で4キー目（緑）を足すと七の音が加わり、
+  // 緑だけのときは III7（3・5・7・9度）になる（keyano.jp の和音モード準拠）。
+  function degreesFor(st, idx, green) {
+    if (!st.chord) {
+      const i = idx + (green ? scaleOf(st).length : 0);
+      return i === 0 ? [] : [i];
+    }
+    if (idx === 0) return green ? [3, 5, 7, 9] : [];
+    const degs = [idx, idx + 2, idx + 4];
+    if (green) degs.push(idx + 6);
+    return degs;
+  }
+  function heldDegrees(st) { return degreesFor(st, bitsIdx(st), st.held[3]); }
 
   function flash(msg) {
     const el = $("kp-saveMsg");
@@ -88,7 +107,8 @@
         map: st.map,
         score: st.score.text,
         bpm: st.score.bpm,
-        auto: st.score.auto
+        auto: st.score.auto,
+        chord: st.chord
       }))
     };
     try {
@@ -117,6 +137,7 @@
         else if (i === 0 && legacyScore !== null) st.score.text = legacyScore;
         if (s.bpm) st.score.bpm = Math.min(300, Math.max(30, Number(s.bpm) || 120));
         if (typeof s.auto === "boolean") st.score.auto = s.auto;
+        if (typeof s.chord === "boolean") st.chord = s.chord;
         applyToUi(st);
       });
       if (!silent) flash("読み込みました");
@@ -129,6 +150,7 @@
 
   function applyToUi(st) {
     st.sel.value = st.scale;
+    if (st.modeSel) st.modeSel.value = st.chord ? "chord" : "melody";
     st.tr.value = st.transpose;
     st.el.querySelectorAll(".kp-mapInp").forEach((inp, k) => { inp.value = st.map[k]; });
     rebuildKb(st);
@@ -153,10 +175,11 @@
     sets = [];
     for (let s = 0; s < numSets; s++) {
       const st = {
-        held: [false,false,false,false], cur: null,
+        held: [false,false,false,false], cur: null, chord: false,
         map: defaultMap(s), scale: SCALE_NAMES[0], transpose: 0,
         score: { text: "", bpm: 120, auto: true, timers: [], nodes: [], el: null, cursor: 0, playing: false }
       };
+      if (prev[s]) st.chord = !!prev[s].chord;
       if (prev[s] && prev[s].score) {
         st.score.text = prev[s].score.text;
         st.score.bpm = prev[s].score.bpm;
@@ -186,6 +209,17 @@
       trl.textContent = "移調 ";
       trl.appendChild(tr);
       head.appendChild(trl);
+      const modeSel = document.createElement("select");
+      [["melody", "メロディ"], ["chord", "和音"]].forEach(([v, label]) => {
+        const o = document.createElement("option"); o.value = v; o.textContent = label; modeSel.appendChild(o);
+      });
+      modeSel.value = st.chord ? "chord" : "melody";
+      modeSel.addEventListener("change", e => {
+        st.chord = e.target.value === "chord";
+        rebuildKb(st);
+        update(st);
+      });
+      head.appendChild(modeSel);
       box.appendChild(head);
 
       const pads = document.createElement("div");
@@ -240,6 +274,7 @@
       st.el = box;
       st.sel = sel;
       st.tr = tr;
+      st.modeSel = modeSel;
       sel.value = st.scale;
       rebuildKb(st);
       refreshLabels(st);
@@ -254,7 +289,7 @@
   function rebuildKb(st) {
     const kb = st.el.querySelector(".kp-kb");
     kb.innerHTML = "";
-    for (let n = 0; n <= maxIdx(st); n++) {
+    for (let n = 0; n <= Math.max(maxIdx(st), st.chord ? 13 : 0); n++) {
       const d = document.createElement("div");
       d.dataset.idx = n;
       d.style.cssText = "flex:0 0 34px;height:90px;background:#fff;border:1px solid #94a3b8;border-radius:0 0 6px 6px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px;font-size:11px;color:#1e293b;box-sizing:border-box;transition:background .05s;";
@@ -274,10 +309,15 @@
     const bin = (st.held[2] ? 1 : 0) + "" + (st.held[1] ? 1 : 0) + "" + (st.held[0] ? 1 : 0);
     const anyHeld = st.held.some(Boolean);
     const len = scaleOf(st).length;
-    st.el.querySelector(".kp-bin").textContent = "0b" + bin + " = " + (idx - (st.held[3] ? len : 0)) + (st.held[3] ? " + 1オクターブ" : "");
-    st.el.querySelector(".kp-note").textContent = anyHeld ? nameOf(semisOf(st, idx)) : "";
+    const degs = heldDegrees(st);
+    st.el.querySelector(".kp-bin").textContent = st.chord
+      ? "0b" + bin + (bitsIdx(st) === 0 && st.held[3] ? " 緑のみ = III7" : " = " + bitsIdx(st) + "度" + (st.held[3] && bitsIdx(st) ? " + 七の音" : "")) + "（和音）"
+      : "0b" + bin + " = " + (idx - (st.held[3] ? len : 0)) + (st.held[3] ? " + 1オクターブ" : "");
+    const noteEl = st.el.querySelector(".kp-note");
+    noteEl.textContent = degs.map(d => nameOf(semisOf(st, d))).join(" ");
+    noteEl.style.fontSize = degs.length > 1 ? "20px" : "26px";
     st.el.querySelectorAll(".kp-kb > div").forEach(d => {
-      const on = anyHeld && Number(d.dataset.idx) === idx;
+      const on = degs.includes(Number(d.dataset.idx));
       d.style.background = on ? "#378ADD" : "#fff";
       d.style.color = on ? "#fff" : "#1e293b";
     });
@@ -287,10 +327,12 @@
   function stopNote(st) {
     if (!st.cur) return;
     const t = ctx.currentTime;
-    st.cur.g.gain.cancelScheduledValues(t);
-    st.cur.g.gain.setValueAtTime(st.cur.g.gain.value, t);
-    st.cur.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
-    st.cur.o.stop(t + 0.05);
+    st.cur.forEach(v => {
+      v.g.gain.cancelScheduledValues(t);
+      v.g.gain.setValueAtTime(v.g.gain.value, t);
+      v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+      v.o.stop(t + 0.05);
+    });
     st.cur = null;
   }
 
@@ -298,15 +340,20 @@
     show(st);
     stopNote(st);
     if (!st.held.some(Boolean)) return;
+    const degs = heldDegrees(st);
+    if (!degs.length) return;
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const f = BASE * Math.pow(2, semisOf(st, calcIdx(st)) / 12);
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = "triangle"; o.frequency.value = f;
-    g.gain.setValueAtTime(0.0001, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.01);
-    o.connect(g).connect(ctx.destination);
-    o.start();
-    st.cur = { o, g };
+    const vol = 0.25 / Math.sqrt(degs.length);
+    st.cur = degs.map(d => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "triangle";
+      o.frequency.value = BASE * Math.pow(2, semisOf(st, d) / 12);
+      g.gain.setValueAtTime(0.0001, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(vol, ctx.currentTime + 0.01);
+      o.connect(g).connect(ctx.destination);
+      o.start();
+      return { o, g };
+    });
   }
 
   function press(st, k) {
@@ -603,23 +650,24 @@
     const bpm = Math.min(300, Math.max(30, Number(st.score.bpm) || 120));
     const dur = 60 / bpm;
     const t0 = ctx.currentTime + 0.05;
-    const len = scaleOf(st).length;
     parsed.steps.forEach((bits, i) => {
-      const idx = bits[0] * 1 + bits[1] * 2 + bits[2] * 4 + (bits[3] ? len : 0);
-      if (idx === 0) return; // 休符
-      const f = BASE * Math.pow(2, semisOf(st, idx) / 12);
+      const degs = degreesFor(st, bits[0] * 1 + bits[1] * 2 + bits[2] * 4, !!bits[3]);
+      if (!degs.length) return; // 休符
       const s0 = t0 + i * dur;
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = "triangle";
-      o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, s0);
-      g.gain.exponentialRampToValueAtTime(0.25, s0 + 0.01);
-      g.gain.setValueAtTime(0.25, s0 + dur * 0.8);
-      g.gain.exponentialRampToValueAtTime(0.0001, s0 + dur * 0.95);
-      o.connect(g).connect(ctx.destination);
-      o.start(s0);
-      o.stop(s0 + dur);
-      st.score.nodes.push(o);
+      const vol = 0.25 / Math.sqrt(degs.length);
+      degs.forEach(d => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = "triangle";
+        o.frequency.value = BASE * Math.pow(2, semisOf(st, d) / 12);
+        g.gain.setValueAtTime(0.0001, s0);
+        g.gain.exponentialRampToValueAtTime(vol, s0 + 0.01);
+        g.gain.setValueAtTime(vol, s0 + dur * 0.8);
+        g.gain.exponentialRampToValueAtTime(0.0001, s0 + dur * 0.95);
+        o.connect(g).connect(ctx.destination);
+        o.start(s0);
+        o.stop(s0 + dur);
+        st.score.nodes.push(o);
+      });
     });
     const total = parsed.steps.length;
     parsed.steps.forEach((_, i) => {
@@ -693,16 +741,16 @@
     const ww = w / KB_WHITE;
     const kH = h - 14;
     const bw = ww * 0.62;
-    const playing = st && st.held.some(Boolean) ? KB_BASE + semisOf(st, calcIdx(st)) : null;
+    const playing = new Set(st ? heldDegrees(st).map(d => KB_BASE + semisOf(st, d)) : []);
     for (let i = 0; i < KB_WHITE; i++) {
       const o = Math.floor(i / 7), pc = WHITE_PCS[i % 7];
-      g.fillStyle = KB_BASE + o * 12 + pc === playing ? "#9fc4ff" : "#f2f2f2";
+      g.fillStyle = playing.has(KB_BASE + o * 12 + pc) ? "#9fc4ff" : "#f2f2f2";
       g.fillRect(i * ww + 0.5, 0, ww - 1, kH);
     }
     for (let o = 0; o < 2; o++) {
       Object.keys(BLACK_LEFT).forEach(pcStr => {
         const pc = Number(pcStr);
-        g.fillStyle = KB_BASE + o * 12 + pc === playing ? "#4d7fd6" : "#222";
+        g.fillStyle = playing.has(KB_BASE + o * 12 + pc) ? "#4d7fd6" : "#222";
         const cx = (o * 7 + BLACK_LEFT[pc] + 1) * ww;
         g.fillRect(cx - bw / 2, 0, bw, kH * 0.62);
       });
