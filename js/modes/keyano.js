@@ -75,20 +75,39 @@
     for (let i = 0; i < 3; i++) if (st.held[i]) v += BIT_WEIGHT[i];
     return v;
   }
-  // 押下状態から鳴らす度数の一覧。メロディは1音、和音はダイアトニック三和音
-  // （ドの形=ドミソ、レの形=レファラ…）。和音で4キー目（緑）を足すと七の音が加わり、
-  // 緑だけのときは III7（3・5・7・9度）になる（keyano.jp の和音モード準拠）。
-  function degreesFor(st, idx, green) {
+  // 押下状態から鳴らす音の一覧（主音 C4 からの半音数）。メロディは1音。
+  // 和音は本家 Keyano のボイシング（follow.js の shapeVoicing）に合わせる:
+  // ルートを1オクターブ下にベースとして置き、構成音は -3〜+8 の範囲に折り畳む。
+  // 例 C: [-12,0,4,7]、Dm: [-10,2,5,-3]、Am: [-3,0,4]（ベースと重なる音は省く）。
+  // 4キー目（緑）を足すと七の音が加わり、緑だけのときは III7
+  // （Cメジャーなら E7 = E G# B D、Em7 ではない）になる。
+  function semisFor(st, idx, green) {
+    const len = scaleOf(st).length;
     if (!st.chord) {
-      const i = idx + (green ? scaleOf(st).length : 0);
-      return i === 0 ? [] : [i];
+      const i = idx + (green ? len : 0);
+      return i === 0 ? [] : [semisOf(st, i)];
     }
-    if (idx === 0) return green ? [3, 5, 7, 9] : [];
+    if (idx === 0 && !green) return [];
+    if (len < 3) { // 度数が足りないスケールは従来の度数積み
+      const degs = idx === 0 ? [3, 5, 7, 9] : [idx, idx + 2, idx + 4].concat(green ? [idx + 6] : []);
+      return degs.map(d => semisOf(st, d));
+    }
+    if (idx === 0) { // 緑のみ: III7（ドミナントセブンス）。本家の並びを3度の位置に合わせる
+      const root = semisOf(st, 3) - st.transpose;
+      return [-8, 4, -1, 2, 8].map(v => v + (root - 4) + st.transpose);
+    }
     const degs = [idx, idx + 2, idx + 4];
     if (green) degs.push(idx + 6);
-    return degs;
+    const pcs = degs.map(d => {
+      const s = semisOf(st, d) - st.transpose;
+      return ((s % 12) + 12) % 12;
+    });
+    const upper = pcs.map(pc => ((pc + 3) % 12) - 3);
+    const voicing = [];
+    [pcs[0] - 12].concat(upper).forEach(v => { if (!voicing.includes(v)) voicing.push(v); });
+    return voicing.map(v => v + st.transpose);
   }
-  function heldDegrees(st) { return degreesFor(st, bitsIdx(st), st.held[3]); }
+  function heldSemis(st) { return semisFor(st, bitsIdx(st), st.held[3]); }
 
   function flash(msg) {
     const el = $("kp-saveMsg");
@@ -200,7 +219,7 @@
       tr.type = "number"; tr.min = -12; tr.max = 12; tr.value = 0; tr.style.cssText = "width:48px;";
       tr.addEventListener("change", e => {
         let v = parseInt(e.target.value, 10); if (isNaN(v)) v = 0;
-        st.transpose = Math.min(12, Math.max(-12, v)); e.target.value = st.transpose; show(st);
+        st.transpose = Math.min(12, Math.max(-12, v)); e.target.value = st.transpose; rebuildKb(st); show(st);
       });
       head.appendChild(sel);
       const trl = document.createElement("label");
@@ -289,9 +308,10 @@
   function rebuildKb(st) {
     const kb = st.el.querySelector(".kp-kb");
     kb.innerHTML = "";
-    for (let n = 0; n <= Math.max(maxIdx(st), st.chord ? 13 : 0); n++) {
+    for (let n = st.chord ? -6 : 0; n <= Math.max(maxIdx(st), st.chord ? 13 : 0); n++) {
       const d = document.createElement("div");
       d.dataset.idx = n;
+      d.dataset.semis = semisOf(st, n);
       d.style.cssText = "flex:0 0 34px;height:90px;background:#fff;border:1px solid #94a3b8;border-radius:0 0 6px 6px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px;font-size:11px;color:#1e293b;box-sizing:border-box;transition:background .05s;";
       d.textContent = nameOf(semisOf(st, n));
       kb.appendChild(d);
@@ -309,15 +329,15 @@
     const bin = (st.held[2] ? 1 : 0) + "" + (st.held[1] ? 1 : 0) + "" + (st.held[0] ? 1 : 0);
     const anyHeld = st.held.some(Boolean);
     const len = scaleOf(st).length;
-    const degs = heldDegrees(st);
+    const semis = heldSemis(st);
     st.el.querySelector(".kp-bin").textContent = st.chord
       ? "0b" + bin + (bitsIdx(st) === 0 && st.held[3] ? " 緑のみ = III7" : " = " + bitsIdx(st) + "度" + (st.held[3] && bitsIdx(st) ? " + 七の音" : "")) + "（和音）"
       : "0b" + bin + " = " + (idx - (st.held[3] ? len : 0)) + (st.held[3] ? " + 1オクターブ" : "");
     const noteEl = st.el.querySelector(".kp-note");
-    noteEl.textContent = degs.map(d => nameOf(semisOf(st, d))).join(" ");
-    noteEl.style.fontSize = degs.length > 1 ? "20px" : "26px";
+    noteEl.textContent = semis.map(nameOf).join(" ");
+    noteEl.style.fontSize = semis.length > 1 ? "20px" : "26px";
     st.el.querySelectorAll(".kp-kb > div").forEach(d => {
-      const on = degs.includes(Number(d.dataset.idx));
+      const on = semis.includes(Number(d.dataset.semis));
       d.style.background = on ? "#378ADD" : "#fff";
       d.style.color = on ? "#fff" : "#1e293b";
     });
@@ -340,14 +360,14 @@
     show(st);
     stopNote(st);
     if (!st.held.some(Boolean)) return;
-    const degs = heldDegrees(st);
-    if (!degs.length) return;
+    const semis = heldSemis(st);
+    if (!semis.length) return;
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const vol = 0.25 / Math.sqrt(degs.length);
-    st.cur = degs.map(d => {
+    const vol = 0.25 / Math.sqrt(semis.length);
+    st.cur = semis.map(semi => {
       const o = ctx.createOscillator(), g = ctx.createGain();
       o.type = "triangle";
-      o.frequency.value = BASE * Math.pow(2, semisOf(st, d) / 12);
+      o.frequency.value = BASE * Math.pow(2, semi / 12);
       g.gain.setValueAtTime(0.0001, ctx.currentTime);
       g.gain.exponentialRampToValueAtTime(vol, ctx.currentTime + 0.01);
       o.connect(g).connect(ctx.destination);
@@ -651,14 +671,14 @@
     const dur = 60 / bpm;
     const t0 = ctx.currentTime + 0.05;
     parsed.steps.forEach((bits, i) => {
-      const degs = degreesFor(st, bits[0] * 1 + bits[1] * 2 + bits[2] * 4, !!bits[3]);
-      if (!degs.length) return; // 休符
+      const semis = semisFor(st, bits[0] * 1 + bits[1] * 2 + bits[2] * 4, !!bits[3]);
+      if (!semis.length) return; // 休符
       const s0 = t0 + i * dur;
-      const vol = 0.25 / Math.sqrt(degs.length);
-      degs.forEach(d => {
+      const vol = 0.25 / Math.sqrt(semis.length);
+      semis.forEach(semi => {
         const o = ctx.createOscillator(), g = ctx.createGain();
         o.type = "triangle";
-        o.frequency.value = BASE * Math.pow(2, semisOf(st, d) / 12);
+        o.frequency.value = BASE * Math.pow(2, semi / 12);
         g.gain.setValueAtTime(0.0001, s0);
         g.gain.exponentialRampToValueAtTime(vol, s0 + 0.01);
         g.gain.setValueAtTime(vol, s0 + dur * 0.8);
@@ -741,16 +761,19 @@
     const ww = w / KB_WHITE;
     const kH = h - 14;
     const bw = ww * 0.62;
-    const playing = new Set(st ? heldDegrees(st).map(d => KB_BASE + semisOf(st, d)) : []);
+    const playing = new Set(st ? heldSemis(st).map(semi => KB_BASE + semi) : []);
+    // 和音のベース等は鍵盤範囲より下に出るので、和音モードではピッチクラスでも光らせる
+    const playingPc = st && st.chord ? new Set([...playing].map(m => ((m % 12) + 12) % 12)) : null;
+    const isOn = midi => playing.has(midi) || (playingPc !== null && playingPc.has(((midi % 12) + 12) % 12));
     for (let i = 0; i < KB_WHITE; i++) {
       const o = Math.floor(i / 7), pc = WHITE_PCS[i % 7];
-      g.fillStyle = playing.has(KB_BASE + o * 12 + pc) ? "#9fc4ff" : "#f2f2f2";
+      g.fillStyle = isOn(KB_BASE + o * 12 + pc) ? "#9fc4ff" : "#f2f2f2";
       g.fillRect(i * ww + 0.5, 0, ww - 1, kH);
     }
     for (let o = 0; o < 2; o++) {
       Object.keys(BLACK_LEFT).forEach(pcStr => {
         const pc = Number(pcStr);
-        g.fillStyle = playing.has(KB_BASE + o * 12 + pc) ? "#4d7fd6" : "#222";
+        g.fillStyle = isOn(KB_BASE + o * 12 + pc) ? "#4d7fd6" : "#222";
         const cx = (o * 7 + BLACK_LEFT[pc] + 1) * ww;
         g.fillRect(cx - bw / 2, 0, bw, kH * 0.62);
       });
