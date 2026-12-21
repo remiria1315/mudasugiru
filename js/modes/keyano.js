@@ -54,11 +54,20 @@
   let beatLatched = false;
   let beatLatchedCursor = -1;
   let beatIdleTicks = 0;
+  // 拍より先に次の行を弾いた場合の先行入力。ラッチ済みの行の間に
+  // 新しい押下で次の行の形が揃ったら覚えておき、拍で進んだ直後に
+  // その行をラッチ済みにする（速く弾いた入力を捨てない）。
+  // 押しっぱなしのまま形が合っただけ（新しい押下なし）では覚えないので、
+  // 別レーンを先に離しただけで進むことはない。
+  let beatQueuedCursor = -1;
+  let beatFreshPress = false; // ラッチ後に新しい押下があったか
   function resetFollowBeat() {
     if (beatTimer !== null) { clearTimeout(beatTimer); beatTimer = null; }
     beatLatched = false;
     beatLatchedCursor = -1;
     beatIdleTicks = 0;
+    beatQueuedCursor = -1;
+    beatFreshPress = false;
   }
   let ctx = null;
   let sets = [];
@@ -800,7 +809,7 @@
     st.held[k] = true;
     st.el.querySelectorAll(".kp-pk")[k].style.transform = "translateY(6px)";
     update(st, k);
-    followCheck();
+    followCheck(true);
     laneOnChange(st, k, true);
   }
 
@@ -809,7 +818,7 @@
     st.held[k] = false;
     st.el.querySelectorAll(".kp-pk")[k].style.transform = "";
     update(st);
-    followCheck(); // 余分なキーを離して形が合った場合も進める
+    followCheck(false); // 余分なキーを離して形が合った場合も進める
     laneOnChange(st, k, false);
   }
 
@@ -1104,8 +1113,23 @@
     return c;
   }
   function shapeExactAt(targets, c) {
-    return targets.every(t =>
-      c >= t.steps.length || t.steps[c].bits.every((b, k) => !!b === t.st.held[k]));
+    return targets.every(t => {
+      if (c >= t.steps.length) return true;
+      // 延長ノーツ（数字セル）がこの行まで伸びている間、そのキーを
+      // 押しっぱなしにしていても「余分なキー」にしない。左で2拍の音を
+      // 保持したまま右で次の行を弾く、という普通の弾き方を通すため。
+      // 譜面上の拍数で見るので、実時間で音が減衰し終わっていてもよい。
+      const covering = [false, false, false, false];
+      for (let j = Math.max(0, c - 8); j < c; j++) {
+        const s = t.steps[j];
+        if (s && s.dur > c - j) s.bits.forEach((b, k) => { if (b) covering[k] = true; });
+      }
+      const sustain = t.st.sustain;
+      const sustainActive = sustain && ctx && ctx.currentTime < sustain.until;
+      return t.steps[c].bits.every((b, k) =>
+        !!b === t.st.held[k] ||
+        (!b && t.st.held[k] && (covering[k] || (sustainActive && sustain.bits[k]))));
+    });
   }
   function sustainRow(targets, c) {
     // 延長ノーツ（数字セル）は、キーを早く離しても拍数ぶん鳴らし切る
@@ -1139,6 +1163,14 @@
       beatLatched = false;
       beatLatchedCursor = -1;
       beatIdleTicks = 0;
+      // 拍より先に弾かれていた次の行（先行入力）は、進んだ直後に
+      // ラッチ済みにする。次の拍でさらに1行進む。
+      if (beatQueuedCursor === c && c < maxLen) {
+        beatLatched = true;
+        beatLatchedCursor = c;
+      }
+      beatQueuedCursor = -1;
+      beatFreshPress = false;
     } else {
       beatIdleTicks++;
     }
@@ -1149,7 +1181,7 @@
     scheduleBeatTick(targets);
   }
 
-  function followCheck() {
+  function followCheck(isPress) {
     if (sets.some(st => st.score.playing)) { resetFollowBeat(); return; }
     const targets = followTargets();
     if (!targets.length) return;
@@ -1172,10 +1204,26 @@
     // 進むことはない（次の行には新しい押下/離しが要る）。
     if (c !== sharedCursor) { sharedCursor = c; syncCursors(); }
     if (c >= maxLen) { resetFollowBeat(); return; }
-    if (shapeExactAt(targets, c) && !(beatLatched && beatLatchedCursor === c)) {
+    if (beatLatched && beatLatchedCursor === c) {
+      // この行は判定済み。拍を待つ間に次の行を弾いたら先行入力として
+      // 覚える（速く弾いても無視されない）。新しい押下が無ければ
+      // 覚えないので、別レーンを先に離しただけでは進まない。
+      if (isPress) beatFreshPress = true;
+      if (beatFreshPress && beatQueuedCursor < 0) {
+        const next = skipRestSteps(targets, c + 1, maxLen);
+        if (next < maxLen && shapeExactAt(targets, next)) {
+          beatQueuedCursor = next;
+          sustainRow(targets, next); // 延長ノーツは押した時点から伸ばす
+        }
+      }
+      return;
+    }
+    if (shapeExactAt(targets, c)) {
       beatLatched = true;
       beatLatchedCursor = c;
       beatIdleTicks = 0;
+      beatQueuedCursor = -1;
+      beatFreshPress = false;
       sustainRow(targets, c);
       scheduleBeatTick(targets);
     }
@@ -1568,7 +1616,7 @@
     },
     frame() {},
     _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, parseMini, applyMini, isMini: () => mini,
-      beatState: () => ({ latched: beatLatched, latchedCursor: beatLatchedCursor, timer: beatTimer !== null }),
+      beatState: () => ({ latched: beatLatched, latchedCursor: beatLatchedCursor, queued: beatQueuedCursor, timer: beatTimer !== null }),
       getVolume: () => volumePct, setVolume,
       getRelease: () => releaseSec, setRelease,
       liveVoiceCount: () => liveVoices.size,
