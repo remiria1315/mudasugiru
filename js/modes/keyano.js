@@ -144,7 +144,8 @@
   // loopMIDI のポートを選べば、DAW側ではそのポートがMIDI入力として見える。
   const MIDI_OUT_KEY = "fourKeyPianoMidiOut";
   const midiOut = { access: null, output: null, enabled: false, velocity: 100,
-    channels: [], deviceName: "", ui: null, ledger: new Map() };
+    channels: [], deviceName: "", ui: null, ledger: new Map(),
+    quantize: 0, quantizeBpm: 0, qAnchor: null }; // quantize: 0=OFF / 拍単位, quantizeBpm: 0=セットBPM追従
   try {
     const saved = JSON.parse(localStorage.getItem(MIDI_OUT_KEY) || "null");
     if (saved) {
@@ -152,6 +153,8 @@
       midiOut.channels = Array.isArray(saved.channels) ? saved.channels : [];
       midiOut.deviceName = String(saved.deviceName || "");
       midiOut.enabled = !!saved.enabled;
+      midiOut.quantize = [0, 1, 0.5, 0.25, 0.125].includes(Number(saved.quantize)) ? Number(saved.quantize) : 0;
+      midiOut.quantizeBpm = Math.min(400, Math.max(0, Number(saved.quantizeBpm) || 0));
     }
   } catch (e) {}
   function midiChannelOf(i) {
@@ -161,7 +164,8 @@
   function saveMidiOut() {
     try { localStorage.setItem(MIDI_OUT_KEY, JSON.stringify({
       velocity: midiOut.velocity, channels: midiOut.channels,
-      deviceName: midiOut.deviceName, enabled: midiOut.enabled })); } catch (e) {}
+      deviceName: midiOut.deviceName, enabled: midiOut.enabled,
+      quantize: midiOut.quantize, quantizeBpm: midiOut.quantizeBpm })); } catch (e) {}
   }
   function midiStatus(msg) { if (midiOut.ui) midiOut.ui.status.textContent = msg; }
   function midiSend(bytes, ts) {
@@ -184,18 +188,79 @@
     midiSend([0x80 | (ch - 1), note, 0], ts);
   }
   // 手弾き: セットの現在の音集合へ差分だけ送る（押し替えで余分な on/off を出さない）
-  function midiSyncSet(st, semis) {
+  function midiApplySet(st, target, ts) {
     const i = sets.indexOf(st);
     if (i < 0) return;
     const ch = midiChannelOf(i);
-    const target = new Set((semis || []).map(semi => Math.min(127, Math.max(0, 60 + Math.round(semi)))));
     const cur = st._midiNotes || new Set();
-    cur.forEach(note => { if (!target.has(note)) midiNoteOff(ch, note); });
-    target.forEach(note => { if (!cur.has(note)) midiNoteOn(ch, note); });
-    st._midiNotes = target;
+    cur.forEach(note => { if (!target.has(note)) midiNoteOff(ch, note, ts); });
+    target.forEach(note => { if (!cur.has(note)) midiNoteOn(ch, note, ts); });
+    st._midiNotes = new Set(target);
+    st._midiOnAt = ts || performance.now();
+  }
+  function midiQuantizeGridMs() {
+    if (!midiOut.quantize) return 0;
+    const bpm = midiOut.quantizeBpm > 0 ? midiOut.quantizeBpm
+      : Math.min(400, Math.max(20, Number(sets[0] && sets[0].score && sets[0].score.bpm) || 120));
+    return midiOut.quantize * 60000 / bpm;
+  }
+  // クオンタイズ: 手弾きの形変化を次のグリッド境界まで溜め、最終形だけを境界時刻で送る。
+  // コードを少しずつ押しても中間の形がDAWに残らず、全構成音が同一タイムスタンプになる。
+  // グリッドの位相は最初の押下で決まる（最大1グリッド分の遅延と引き換え）。
+  function midiSyncSet(st, semis) {
+    const i = sets.indexOf(st);
+    if (i < 0) return;
+    const target = new Set((semis || []).map(semi => Math.min(127, Math.max(0, 60 + Math.round(semi)))));
     if (st._midiSustainTimer) { clearTimeout(st._midiSustainTimer); st._midiSustainTimer = null; }
+    const grid = midiQuantizeGridMs();
+    if (!grid || !midiOut.enabled || !midiOut.output) {
+      if (st._midiQTimer) { clearTimeout(st._midiQTimer); st._midiQTimer = null; }
+      st._midiQPending = null;
+      midiApplySet(st, target);
+      return;
+    }
+    const now = performance.now();
+    if (midiOut.qAnchor === null) midiOut.qAnchor = now;
+    // 境界が近すぎる（グリッドの25%未満）ときは次の境界へ送り、ずれた押下を拾う
+    let boundary = midiOut.qAnchor + Math.ceil((now - midiOut.qAnchor) / grid) * grid;
+    if (boundary - now < grid * 0.25) boundary += grid;
+    // 最小音長1グリッド: 鳴り始めた直後の離鍵は次の境界まで待つ
+    if (!target.size && st._midiNotes && st._midiNotes.size && st._midiOnAt &&
+        boundary < st._midiOnAt + grid) boundary = st._midiOnAt + grid;
+    const prev = st._midiQPending;
+    st._midiQPending = { target, boundary,
+      peak: target.size ? target : (prev && prev.peak && prev.boundary === boundary ? prev.peak : null) };
+    if (st._midiQTimer && st._midiQAt === boundary) return;
+    if (st._midiQTimer) clearTimeout(st._midiQTimer);
+    st._midiQAt = boundary;
+    st._midiQTimer = setTimeout(() => {
+      st._midiQTimer = null;
+      const pend = st._midiQPending;
+      st._midiQPending = null;
+      if (!pend) return;
+      // 境界前に全部離しても、溜めていた形を1グリッドだけ鳴らす
+      const shape = pend.target.size ? pend.target : (pend.peak || pend.target);
+      midiApplySet(st, shape, pend.boundary);
+      if (!pend.target.size && shape.size) {
+        st._midiQAt = pend.boundary + grid;
+        st._midiQPending = { target: new Set(), boundary: pend.boundary + grid, peak: null };
+        st._midiQTimer = setTimeout(() => {
+          st._midiQTimer = null;
+          const p2 = st._midiQPending; st._midiQPending = null;
+          if (p2) midiApplySet(st, p2.target, p2.boundary);
+        }, Math.max(0, pend.boundary + grid - performance.now()));
+      }
+    }, Math.max(0, boundary - now));
+  }
+  function midiCancelQuantize() {
+    midiOut.qAnchor = null;
+    sets.forEach(st => {
+      if (st._midiQTimer) { clearTimeout(st._midiQTimer); st._midiQTimer = null; }
+      st._midiQPending = null;
+    });
   }
   function midiPanic() {
+    midiCancelQuantize();
     if (midiOut.output && midiOut.output.clear) { try { midiOut.output.clear(); } catch (e) {} }
     const chans = new Set(sets.map((st, i) => midiChannelOf(i)));
     midiOut.ledger.forEach((n, key) => chans.add(Number(key.split(":")[0])));
@@ -358,11 +423,43 @@
     row.appendChild(velL);
     row.appendChild(numSetsL);
     row.appendChild(panicBtn);
+    // クオンタイズ行（midioutでもコンパクトに表示する）
+    const qRow = document.createElement("div");
+    qRow.className = "kp-midi-quantize";
+    qRow.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;";
+    const qL = document.createElement("label");
+    qL.appendChild(document.createTextNode("クオンタイズ "));
+    const qSel = document.createElement("select");
+    [[0, "OFF"], [1, "1拍"], [0.5, "0.5拍"], [0.25, "0.25拍"], [0.125, "0.125拍"]].forEach(([v, t]) => {
+      const o = document.createElement("option");
+      o.value = v; o.textContent = t;
+      qSel.appendChild(o);
+    });
+    qSel.value = String(midiOut.quantize);
+    qSel.title = "手弾きの音をグリッド境界に揃えて送ります。コードを少しずつ押しても中間の形が残りません";
+    qL.appendChild(qSel);
+    const qBpmL = document.createElement("label");
+    qBpmL.appendChild(document.createTextNode("BPM "));
+    const qBpmInp = document.createElement("input");
+    qBpmInp.type = "number"; qBpmInp.min = 20; qBpmInp.max = 400; qBpmInp.step = 1;
+    qBpmInp.style.cssText = "width:64px;";
+    qBpmInp.value = midiOut.quantizeBpm > 0 ? midiOut.quantizeBpm
+      : Math.min(400, Math.max(20, Number(sets[0] && sets[0].score && sets[0].score.bpm) || 120));
+    qBpmInp.title = "クオンタイズのテンポ（初期値はセット1のBPM）";
+    qBpmL.appendChild(qBpmInp);
+    const qNote = document.createElement("span");
+    qNote.className = "kp-ink";
+    qNote.style.cssText = "font-size:12px;";
+    qNote.textContent = "手弾きのみ・最大1グリッド遅延";
+    qRow.appendChild(qL);
+    qRow.appendChild(qBpmL);
+    qRow.appendChild(qNote);
     box.appendChild(row);
+    box.appendChild(qRow);
     box.appendChild(chanRow);
     box.appendChild(status);
     anchor.parentNode.insertBefore(box, anchor);
-    midiOut.ui = { box, enableCb, deviceSel, velSlider, velText, status, chanRow, numSetsInp };
+    midiOut.ui = { box, enableCb, deviceSel, velSlider, velText, status, chanRow, numSetsInp, qSel, qBpmInp };
     enableCb.addEventListener("change", async () => {
       midiOut.enabled = enableCb.checked;
       saveMidiOut();
@@ -389,6 +486,17 @@
       saveMidiOut();
     });
     panicBtn.addEventListener("click", () => midiPanic());
+    qSel.addEventListener("change", () => {
+      midiPanic(); // 溜まっている形と鳴っている音を切ってから切り替える
+      midiOut.quantize = Number(qSel.value) || 0;
+      saveMidiOut();
+    });
+    qBpmInp.addEventListener("change", () => {
+      midiOut.quantizeBpm = Math.min(400, Math.max(20, Number(qBpmInp.value) || 120));
+      qBpmInp.value = midiOut.quantizeBpm;
+      midiOut.qAnchor = null; // 位相を取り直す
+      saveMidiOut();
+    });
     renderMidiChannels();
     if (midiOut.enabled) connectMidiOut();
   }
@@ -3799,9 +3907,15 @@
     midiPanic();
     midiOut.velocity = 100;
     midiOut.channels = [];
+    midiOut.quantize = 0;
+    midiOut.quantizeBpm = 0;
+    midiOut.qAnchor = null;
     if (midiOut.ui) {
       midiOut.ui.velSlider.value = 100;
       midiOut.ui.velText.textContent = "ベロシティ 100";
+      if (midiOut.ui.qSel) midiOut.ui.qSel.value = "0";
+      if (midiOut.ui.qBpmInp) midiOut.ui.qBpmInp.value =
+        Math.min(400, Math.max(20, Number(sets[0] && sets[0].score && sets[0].score.bpm) || 120));
     }
     renderMidiChannels();
     saveMidiOut();
@@ -3856,7 +3970,7 @@
     resetBtn.type = "button";
     resetBtn.className = "kp-reset-settings";
     resetBtn.textContent = "設定をデフォルトに戻す";
-    resetBtn.title = "音量100%・リリース0.30s・軽量描画OFF・MIDIベロシティ100/チャンネル既定に戻します（譜面・キー割り当てはそのまま）";
+    resetBtn.title = "音量100%・リリース0.30s・軽量描画OFF・MIDIベロシティ100/チャンネル既定/クオンタイズOFFに戻します（譜面・キー割り当てはそのまま）";
     resetBtn.addEventListener("click", resetSettingsToDefaults);
     setSec.appendChild(resetBtn);
     sidebar.appendChild(setSec);
@@ -4064,7 +4178,7 @@
       releaseHeldKeys, releaseAll,
       sizeLongTails, drawScore, scoreGeom, scoreHitTest, SCORE_ROW_H, highlightStep, renderScoreView, playAllScores, stopAllScores, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
       animateScores, playbackFracStep, scoreLinePos, scoreDispStep, noteFrameTime, getPlayback: () => playback,
-      midiOut, midiSyncSet, midiPanic, midiSchedule, connectMidiOut, refreshMidiDevices, midiChannelOf,
+      midiOut, midiSyncSet, midiPanic, midiSchedule, midiQuantizeGridMs, midiCancelQuantize, connectMidiOut, refreshMidiDevices, midiChannelOf,
       getSets: () => sets, resetSettingsToDefaults, buildLayout, getSharedCanvas: () => sharedCanvas, getLaneRects: () => laneRects, sizeLaneCanvases, drawLaneFrame, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
   };
 })();
