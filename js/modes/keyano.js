@@ -1773,6 +1773,387 @@
   }
 
 
+  // ---------- MIDI読み込み ----------
+  // 外部ライブラリなしのSMFパーサー。コードトラックとメロディートラックを
+  // 指定して、左=和音セット・右=メロディセットの譜面へ変換する。
+  // 1ステップ=1拍（0.5拍クオンタイズも可。その場合BPMは2倍にして実時間を保つ）。
+  function parseMidi(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const dv = new DataView(buffer);
+    let pos = 0;
+    const need = n => { if (pos + n > bytes.length) throw new Error("MIDIファイルが途中で切れています"); };
+    const u8 = () => { need(1); return bytes[pos++]; };
+    const u16 = () => { need(2); const v = dv.getUint16(pos); pos += 2; return v; };
+    const u32 = () => { need(4); const v = dv.getUint32(pos); pos += 4; return v; };
+    const str = n => { need(n); let s = ""; for (let i = 0; i < n; i++) s += String.fromCharCode(bytes[pos++]); return s; };
+    const vlq = () => {
+      let v = 0;
+      for (let i = 0; i < 5; i++) {
+        const b = u8();
+        v = (v << 7) | (b & 0x7f);
+        if (!(b & 0x80)) return v;
+      }
+      throw new Error("MIDIの可変長数値が不正です");
+    };
+    if (str(4) !== "MThd") throw new Error("MIDIファイルではありません（MThdがありません）");
+    const headerLen = u32();
+    if (headerLen < 6) throw new Error("MIDIヘッダが不正です");
+    const format = u16();
+    const nTracks = u16();
+    const division = u16();
+    pos += headerLen - 6;
+    if (division & 0x8000) throw new Error("SMPTEタイムコード形式のMIDIには対応していません");
+    if (!division) throw new Error("MIDIの分解能が不正です");
+    const midi = {
+      format, division, bpm: 120, timeSignature: null, tracks: []
+    };
+    let tempoSeen = false;
+    for (let ti = 0; ti < nTracks && pos + 8 <= bytes.length; ti++) {
+      const type = str(4);
+      const len = u32();
+      const end = Math.min(bytes.length, pos + len);
+      if (type !== "MTrk") { pos = end; continue; }
+      const track = { index: midi.tracks.length, name: "", notes: [] };
+      const open = new Map(); // channel*128+pitch -> [{start, velocity}]
+      let tick = 0, running = 0, trackEnd = 0;
+      while (pos < end) {
+        tick += vlq();
+        trackEnd = Math.max(trackEnd, tick);
+        let status = bytes[pos];
+        if (status & 0x80) { pos++; running = status; }
+        else {
+          if (!running) throw new Error("MIDIイベントが不正です（ランニングステータスなし）");
+          status = running;
+        }
+        if (status === 0xff) { // メタイベント
+          running = 0;
+          const metaType = u8();
+          const metaLen = vlq();
+          const metaStart = pos;
+          if (metaType === 0x51 && metaLen === 3 && !tempoSeen) {
+            const us = (bytes[pos] << 16) | (bytes[pos + 1] << 8) | bytes[pos + 2];
+            if (us > 0) { midi.bpm = Math.round(60000000 / us); tempoSeen = true; }
+          } else if (metaType === 0x58 && metaLen >= 2 && !midi.timeSignature) {
+            midi.timeSignature = [bytes[pos], Math.pow(2, bytes[pos + 1])];
+          } else if ((metaType === 0x03 || metaType === 0x04) && !track.name) {
+            let name = "";
+            for (let i = 0; i < metaLen && metaStart + i < end; i++) name += String.fromCharCode(bytes[metaStart + i]);
+            track.name = name.trim();
+          }
+          pos = Math.min(end, metaStart + metaLen);
+        } else if (status === 0xf0 || status === 0xf7) { // SysEx
+          running = 0;
+          const sysexLen = vlq();
+          pos = Math.min(end, pos + sysexLen);
+        } else {
+          const kind = status & 0xf0;
+          const channel = status & 0x0f;
+          const d1 = u8();
+          const d2 = (kind === 0xc0 || kind === 0xd0) ? 0 : u8();
+          if (kind === 0x90 && d2 > 0) {
+            const key = channel * 128 + d1;
+            if (!open.has(key)) open.set(key, []);
+            open.get(key).push({ start: tick, velocity: d2 });
+          } else if (kind === 0x80 || (kind === 0x90 && d2 === 0)) {
+            const key = channel * 128 + d1;
+            const queue = open.get(key);
+            if (queue && queue.length) {
+              const on = queue.shift();
+              track.notes.push({ pitch: d1, start: on.start, end: Math.max(tick, on.start + 1), channel, velocity: on.velocity });
+            }
+          }
+        }
+      }
+      // 閉じていないノートはトラック末尾で閉じる
+      open.forEach((queue, key) => {
+        queue.forEach(on => track.notes.push({
+          pitch: key % 128, start: on.start, end: Math.max(trackEnd, on.start + 1),
+          channel: Math.floor(key / 128), velocity: on.velocity
+        }));
+      });
+      track.notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+      pos = end;
+      midi.tracks.push(track);
+    }
+    if (!midi.tracks.length) throw new Error("MIDIトラックがありません");
+    midi.bpm = Math.min(300, Math.max(30, midi.bpm || 120));
+    return midi;
+  }
+
+  function midiTrackInfo(track) {
+    const notes = track.notes;
+    if (!notes.length) return { count: 0, min: null, max: null, avg: 0, maxSimul: 0, singleRatio: 0, drumRatio: 0 };
+    const pitches = notes.map(n => n.pitch);
+    const onsets = new Map();
+    notes.forEach(n => onsets.set(n.start, (onsets.get(n.start) || 0) + 1));
+    const onsetCounts = [...onsets.values()];
+    return {
+      count: notes.length,
+      min: Math.min.apply(null, pitches),
+      max: Math.max.apply(null, pitches),
+      avg: pitches.reduce((a, b) => a + b, 0) / pitches.length,
+      maxSimul: Math.max.apply(null, onsetCounts),
+      singleRatio: onsetCounts.filter(c => c === 1).length / onsetCounts.length,
+      drumRatio: notes.filter(n => n.channel === 9).length / notes.length
+    };
+  }
+  // 自動推測: メロディ=平均音高が高く単音中心、コード=同時発音が多い。
+  // ドラム（ch10）中心のトラックは候補から外す。
+  function guessMidiTracks(midi) {
+    const cand = midi.tracks
+      .map(t => ({ index: t.index, info: midiTrackInfo(t) }))
+      .filter(c => c.info.count > 0 && c.info.drumRatio < 0.5);
+    if (!cand.length) return { chord: 0, melody: 0 };
+    const melody = cand.slice().sort((a, b) =>
+      (b.info.avg + b.info.singleRatio * 12) - (a.info.avg + a.info.singleRatio * 12))[0];
+    const rest = cand.filter(c => c.index !== melody.index);
+    const chord = (rest.length ? rest : cand).slice().sort((a, b) =>
+      (b.info.maxSimul * 10 - b.info.avg * 0.1) - (a.info.maxSimul * 10 - a.info.avg * 0.1))[0];
+    return { chord: chord.index, melody: melody.index };
+  }
+
+  function shapeRow(bitsValue, green, dur) {
+    const cells = ["_", "_", "_", "_"];
+    const ch = dur > 1 ? String(Math.min(9, dur)) : "#";
+    [1, 2, 4].forEach((w, k) => { if (bitsValue & w) cells[k] = ch; });
+    if (green) cells[3] = ch;
+    return cells.join("");
+  }
+  function withPhrases(rows) {
+    const out = [];
+    rows.forEach((r, i) => {
+      out.push(r);
+      if ((i + 1) % 8 === 0 && i + 1 < rows.length) out.push("====");
+    });
+    return out.join("\n");
+  }
+
+  // MIDI -> 譜面2つ。scaleName/rootPc（主音のピッチクラス）/stepBeats（1 or 0.5）。
+  function convertMidi(midi, chordIdx, melodyIdx, scaleName, rootPc, stepBeats) {
+    const scale = SCALES[scaleName] || SCALES[SCALE_NAMES[0]];
+    const len = scale.length;
+    const stepTicks = Math.max(1, Math.round(midi.division * stepBeats));
+    const chordNotes = (midi.tracks[chordIdx] || { notes: [] }).notes;
+    const melodyNotes = (midi.tracks[melodyIdx] || { notes: [] }).notes;
+    const maxEnd = Math.max(0, ...chordNotes.concat(melodyNotes).map(n => n.end));
+    const totalSteps = Math.max(1, Math.ceil(maxEnd / stepTicks));
+    let snapped = 0;
+    const transpose = rootPc <= 6 ? rootPc : rootPc - 12;
+    const tonicMidi = 60 + transpose;
+    const degreeSemis = idx => { // idx 1始まり、移調なし
+      const j = idx - 1;
+      return scale[((j % len) + len) % len] + 12 * Math.floor(j / len);
+    };
+    const degreePc = idx => ((degreeSemis(idx) % 12) + 12 + rootPc) % 12;
+
+    // --- メロディ: ステップごとに最高音1つ ---
+    const melodyRows = new Array(totalSteps).fill("____");
+    const byStep = new Map();
+    melodyNotes.forEach(n => {
+      const step = Math.round(n.start / stepTicks);
+      if (step >= totalSteps) return;
+      const prev = byStep.get(step);
+      if (!prev || n.pitch > prev.pitch) byStep.set(step, n);
+    });
+    byStep.forEach((n, step) => {
+      const rel = n.pitch - tonicMidi;
+      let bestIdx = 1, bestDiff = Infinity;
+      for (let idx = 1; idx <= len + 7; idx++) {
+        const diff = Math.abs(degreeSemis(idx) - rel);
+        if (diff < bestDiff) { bestDiff = diff; bestIdx = idx; }
+      }
+      if (bestDiff > 0) snapped++;
+      const dur = Math.min(9, Math.max(1, Math.round((n.end - n.start) / stepTicks)));
+      if (bestIdx <= 7) melodyRows[step] = shapeRow(bestIdx, false, dur);
+      else melodyRows[step] = shapeRow(bestIdx - len, true, dur);
+    });
+
+    // --- コード: ステップ開始時点で鳴っているピッチクラスから度数を判定 ---
+    const chordRows = new Array(totalSteps).fill("____");
+    const activePcsAt = step => {
+      const t = step * stepTicks;
+      const pcs = new Set();
+      chordNotes.forEach(n => { if (n.start <= t && t < n.end) pcs.add(n.pitch % 12); });
+      return pcs;
+    };
+    const startsAt = step => chordNotes.some(n => Math.round(n.start / stepTicks) === step);
+    let prevKey = "";
+    for (let step = 0; step < totalSteps; step++) {
+      const pcs = activePcsAt(step);
+      const key = [...pcs].sort((a, b) => a - b).join(",");
+      const isNew = startsAt(step) && key !== prevKey;
+      prevKey = key;
+      if (!pcs.size || !isNew) continue;
+      // 持続ステップ数（同じピッチクラス集合が続く間）
+      let run = 1;
+      while (step + run < totalSteps && run < 9) {
+        const next = [...activePcsAt(step + run)].sort((a, b) => a - b).join(",");
+        if (next !== key) break;
+        run++;
+      }
+      // 候補: スケール度数の三和音/七の和音 + 緑のみIII7（ドミナントセブンス）
+      let best = null;
+      const consider = (bitsValue, green, chordPcs, root) => {
+        let matched = 0, unmatched = 0;
+        pcs.forEach(pc => { if (chordPcs.includes(pc)) matched++; else unmatched++; });
+        const rootBonus = pcs.has(root) ? 2 : 0;
+        const score = matched * 3 - unmatched * 2 + rootBonus - (green ? 0.5 : 0);
+        if (!best || score > best.score) best = { bitsValue, green, score, unmatched };
+      };
+      for (let idx = 1; idx <= len; idx++) {
+        const triad = [idx, idx + 2, idx + 4].map(degreePc);
+        const seventh = triad.concat(degreePc(idx + 6));
+        if (pcs.has(degreePc(idx + 6)) && pcs.size > 2) consider(idx, true, seventh, degreePc(idx));
+        else consider(idx, false, triad, degreePc(idx));
+      }
+      if (len >= 3) {
+        const root = degreePc(3);
+        consider(0, true, [0, 4, 7, 10].map(v => (root + v) % 12), root);
+      }
+      if (best) {
+        snapped += best.unmatched;
+        chordRows[step] = shapeRow(best.bitsValue, best.green, run);
+      }
+    }
+
+    const bpm = Math.min(300, Math.max(30, Math.round(midi.bpm / stepBeats)));
+    return {
+      chordScore: withPhrases(chordRows),
+      melodyScore: withPhrases(melodyRows),
+      steps: totalSteps, bpm, snapped, transpose
+    };
+  }
+
+  let midiUi = null;
+  let midiData = null;
+  let midiFileName = "";
+  function buildMidiUi() {
+    const anchor = $("kp-sets");
+    if (!anchor || !anchor.parentNode || midiUi) return;
+    const box = document.createElement("div");
+    box.className = "kp-midi kp-sub";
+    box.style.cssText = "display:flex;flex-direction:column;gap:6px;align-items:center;font-size:13px;width:100%;max-width:720px;";
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;";
+    const label = document.createElement("span");
+    label.textContent = "MIDI読み込み";
+    label.className = "kp-ink";
+    label.style.cssText = "font-weight:500;";
+    const fileInp = document.createElement("input");
+    fileInp.type = "file";
+    fileInp.accept = ".mid,.midi,audio/midi,audio/x-midi";
+    row.appendChild(label);
+    row.appendChild(fileInp);
+    box.appendChild(row);
+    const trackList = document.createElement("div");
+    trackList.style.cssText = "display:flex;flex-direction:column;gap:2px;align-items:center;font-family:var(--font-mono);font-size:12px;";
+    box.appendChild(trackList);
+    const ctl = document.createElement("div");
+    ctl.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;";
+    const mkSelect = (labelText) => {
+      const l = document.createElement("label");
+      l.textContent = labelText + " ";
+      const sel = document.createElement("select");
+      l.appendChild(sel);
+      ctl.appendChild(l);
+      return sel;
+    };
+    const chordSel = mkSelect("コードトラック");
+    const melodySel = mkSelect("メロディートラック");
+    const scaleSel = mkSelect("スケール");
+    SCALE_NAMES.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; scaleSel.appendChild(o); });
+    const rootSel = mkSelect("主音");
+    CHROM.forEach((n, pc) => { const o = document.createElement("option"); o.value = pc; o.textContent = n; rootSel.appendChild(o); });
+    const quantSel = mkSelect("クオンタイズ");
+    [["1", "1拍"], ["0.5", "0.5拍"]].forEach(([v, t]) => {
+      const o = document.createElement("option"); o.value = v; o.textContent = t; quantSel.appendChild(o);
+    });
+    const saveLabel = document.createElement("label");
+    const saveChk = document.createElement("input");
+    saveChk.type = "checkbox";
+    saveLabel.appendChild(saveChk);
+    saveLabel.appendChild(document.createTextNode(" 譜面ストアにも保存"));
+    ctl.appendChild(saveLabel);
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.textContent = "読み込む";
+    importBtn.disabled = true;
+    ctl.appendChild(importBtn);
+    box.appendChild(ctl);
+    const status = document.createElement("div");
+    status.style.cssText = "font-size:12px;text-align:center;min-height:16px;";
+    box.appendChild(status);
+    anchor.parentNode.insertBefore(box, anchor);
+    midiUi = { box, fileInp, trackList, chordSel, melodySel, scaleSel, rootSel, quantSel, saveChk, importBtn, status };
+
+    fileInp.addEventListener("change", async () => {
+      const file = fileInp.files && fileInp.files[0];
+      if (!file) return;
+      try {
+        midiData = parseMidi(await file.arrayBuffer());
+        midiFileName = file.name.replace(/\.(mid|midi)$/i, "");
+        const guess = guessMidiTracks(midiData);
+        trackList.innerHTML = "";
+        [chordSel, melodySel].forEach(sel => { sel.innerHTML = ""; });
+        midiData.tracks.forEach(t => {
+          const info = midiTrackInfo(t);
+          const line = document.createElement("div");
+          line.textContent = "Track " + t.index + (t.name ? "「" + t.name + "」" : "") +
+            ": " + info.count + "音" +
+            (info.count ? " " + nameOf(info.min - 60) + "〜" + nameOf(info.max - 60) : "");
+          trackList.appendChild(line);
+          [chordSel, melodySel].forEach(sel => {
+            const o = document.createElement("option");
+            o.value = t.index;
+            o.textContent = "Track " + t.index + (t.name ? " " + t.name : "") + " (" + info.count + "音)";
+            sel.appendChild(o);
+          });
+        });
+        chordSel.value = guess.chord;
+        melodySel.value = guess.melody;
+        if (sets[0] && SCALES[sets[0].scale]) scaleSel.value = sets[0].scale;
+        rootSel.value = ((sets[0] ? sets[0].transpose : 0) % 12 + 12) % 12;
+        importBtn.disabled = false;
+        status.textContent = file.name + ": " + midiData.tracks.length + "トラック / BPM " + midiData.bpm +
+          (midiData.timeSignature ? " / " + midiData.timeSignature.join("/") : "") +
+          "（トラックは自動推測。違ったら選び直してください）";
+      } catch (e) {
+        midiData = null;
+        importBtn.disabled = true;
+        status.textContent = "読み込めませんでした: " + (e && e.message ? e.message : e);
+      }
+    });
+
+    importBtn.addEventListener("click", () => {
+      if (!midiData) return;
+      if (numSets < 2) { flash("セット数が足りません（必要: 2）"); return; }
+      const scaleName = scaleSel.value;
+      const result = convertMidi(midiData, Number(chordSel.value), Number(melodySel.value),
+        scaleName, Number(rootSel.value), Number(quantSel.value));
+      const entry = {
+        name: midiFileName || "MIDI",
+        data: {
+          numSets: 2,
+          sets: [
+            { scale: scaleName, transpose: result.transpose, score: result.chordScore, bpm: result.bpm, auto: true, chord: true },
+            { scale: scaleName, transpose: result.transpose, score: result.melodyScore, bpm: result.bpm, auto: true, chord: false }
+          ]
+        }
+      };
+      if (!loadScoreEntry(entry)) return;
+      if (saveChk.checked) {
+        const list = loadScoreStore();
+        const i = list.findIndex(e => e.name === entry.name);
+        const stored = { name: entry.name, savedAt: Date.now(), data: currentData() };
+        if (i >= 0) list[i] = stored; else list.push(stored);
+        if (saveScoreStore(list)) renderScoreStore();
+      }
+      status.textContent = "読み込みました: " + result.steps + "ステップ / BPM " + result.bpm +
+        (result.snapped ? " / スケール外を寄せた音 " + result.snapped + "件" : "");
+      flash("MIDIを読み込みました（左=コード、右=メロディ）");
+    });
+  }
+
   // ---------- miniモード（#piano&mini） ----------
   // 譜面・キー（パッド）・ロール（レーン）・譜面ストアだけを出すコンパクト表示。
   // ヘッダーやセット設定（スケール/移調/BPM/キー割り当て等）は隠す。
@@ -1848,6 +2229,7 @@
 
   buildVolumeUi();
   buildScoreStore();
+  buildMidiUi();
   buildSets();
   loadSettings(true);
   window.addEventListener("resize", sizeLaneCanvases);
@@ -1889,6 +2271,6 @@
       liveVoiceCount: () => liveVoices.size,
       releaseHeldKeys, releaseAll,
       sizeLongTails, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
-      getSets: () => sets },
+      getSets: () => sets, parseMidi, convertMidi, guessMidiTracks, midiTrackInfo },
   };
 })();
