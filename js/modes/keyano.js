@@ -45,6 +45,21 @@
 
   let numSets = 1;
   let sharedCursor = 0; // 譜面進行は全セット共有。進むのは全レーン正しく押せたときだけ
+  // 複数セットの追従は拍判定: 拍の区間内に正しい形が揃えばラッチし、
+  // 次の拍で1行だけ進む。進んだ直後に押しっぱなしの形が次の行と
+  // 一致していても、新しい押下/離しイベントが無い限りラッチしないので、
+  // 別レーンを先に離しただけで次へ進むことはない。
+  let beatTimer = null;
+  let beatNextAt = 0; // 次の拍判定時刻（performance.now ms）
+  let beatLatched = false;
+  let beatLatchedCursor = -1;
+  let beatIdleTicks = 0;
+  function resetFollowBeat() {
+    if (beatTimer !== null) { clearTimeout(beatTimer); beatTimer = null; }
+    beatLatched = false;
+    beatLatchedCursor = -1;
+    beatIdleTicks = 0;
+  }
   let ctx = null;
   let sets = [];
   let active = false;
@@ -129,6 +144,7 @@
 
   // 設定データ（保存形式）を現在のセットへ反映する。設定読み込みと譜面ストア共用
   function applyData(d) {
+    if (typeof d.volume === "number") setVolume(d.volume, false);
     setNumSets(Number(d.numSets) || 1);
     const legacyScore = typeof d.score === "string" ? d.score : null; // 旧形式（楽譜が1つ）
     (d.sets || []).slice(0, numSets).forEach((s, i) => {
@@ -143,13 +159,14 @@
       if (typeof s.chord === "boolean") st.chord = s.chord;
       applyToUi(st);
     });
-    sharedCursor = 0;
+    sharedCursor = 0; resetFollowBeat();
     syncCursors();
   }
 
   function currentData() {
     return {
       numSets,
+      volume: volumePct,
       sets: sets.map(st => ({
         scale: st.scale,
         transpose: st.transpose,
@@ -295,7 +312,7 @@
       // キー割り当て（st.map）は現在の設定を保持する
       applyToUi(st);
     });
-    sharedCursor = 0;
+    sharedCursor = 0; resetFollowBeat();
     syncCursors();
     return true;
   }
@@ -535,7 +552,7 @@
       renderScoreView(st);
       setCursor(st, st.score.cursor || 0); // 読み込み直後から現在行（次に弾く行）を表示
     }
-    sharedCursor = 0;
+    sharedCursor = 0; resetFollowBeat();
     syncCursors();
     layoutLaneView();
     sizeScoreViews();
@@ -580,16 +597,76 @@
   }
 
   // ---------- 音 ----------
+  // 音量（0〜200%）。マスターゲインでまとめて調節し、設定に保存する。
+  let masterGain = null;
+  let volumePct = 100;
+  let volumeUi = null;
+  function ensureCtx() {
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      masterGain = ctx.createGain();
+      masterGain.gain.value = volumePct / 100;
+      masterGain.connect(ctx.destination);
+    }
+    return ctx;
+  }
+  function setVolume(pct, persist) {
+    volumePct = Math.min(200, Math.max(0, Math.round(Number(pct) || 0)));
+    if (ctx && masterGain) {
+      // 急に変えるとプチノイズになるので滑らかに追従させる
+      masterGain.gain.setTargetAtTime(volumePct / 100, ctx.currentTime, 0.02);
+    }
+    if (volumeUi) {
+      volumeUi.slider.value = volumePct;
+      volumeUi.label.textContent = "音量 " + volumePct + "%";
+    }
+    if (persist) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(currentData())); } catch (e) {}
+    }
+  }
+  function buildVolumeUi() {
+    const anchor = $("kp-sets");
+    if (!anchor || !anchor.parentNode || volumeUi) return;
+    const row = document.createElement("div");
+    row.className = "kp-volume kp-sub";
+    row.style.cssText = "display:flex;gap:8px;justify-content:center;align-items:center;font-size:13px;";
+    const label = document.createElement("span");
+    label.className = "kp-ink";
+    label.textContent = "音量 " + volumePct + "%";
+    const slider = document.createElement("input");
+    slider.type = "range"; slider.min = 0; slider.max = 200; slider.step = 1;
+    slider.value = volumePct;
+    slider.style.cssText = "width:180px;";
+    slider.addEventListener("input", () => setVolume(slider.value, true));
+    row.appendChild(label);
+    row.appendChild(slider);
+    anchor.parentNode.insertBefore(row, anchor);
+    volumeUi = { row, label, slider };
+  }
+
+  // 破裂音対策: アタックは setTargetAtTime で滑らかに立ち上げ、
+  // リリースは現在値から最低40msの音長＋60msのフェードで落とす。
+  // 短く押しすぎても、ゲインが急に切れてプチッと鳴らない。
+  const RELEASE_SEC = 0.06;
+  const MIN_NOTE_SEC = 0.04;
+  function holdGain(g, t) {
+    if (g.gain.cancelAndHoldAtTime) g.gain.cancelAndHoldAtTime(t);
+    else {
+      g.gain.cancelScheduledValues(t);
+      g.gain.setValueAtTime(Math.max(g.gain.value, 0.0001), t);
+    }
+  }
+  function fadeOutVoice(v, t, force) {
+    const rel = force ? t : Math.max(t, (v.start || t) + MIN_NOTE_SEC);
+    holdGain(v.g, t);
+    v.g.gain.exponentialRampToValueAtTime(0.0001, rel + RELEASE_SEC);
+    try { v.o.stop(rel + RELEASE_SEC + 0.03); } catch (e) {}
+  }
   function stopNote(st, force) {
     if (!st.cur) {
       if (force && st.sustain && ctx) {
         const t = ctx.currentTime;
-        (st.sustain.voices || []).forEach(v => {
-          v.g.gain.cancelScheduledValues(t);
-          v.g.gain.setValueAtTime(Math.max(v.g.gain.value, 0.0001), t);
-          v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
-          try { v.o.stop(t + 0.05); } catch (e) {}
-        });
+        (st.sustain.voices || []).forEach(v => fadeOutVoice(v, t, true));
       }
       if (force) st.sustain = null;
       return;
@@ -601,12 +678,7 @@
       return;
     }
     const t = ctx.currentTime;
-    st.cur.forEach(v => {
-      v.g.gain.cancelScheduledValues(t);
-      v.g.gain.setValueAtTime(Math.max(v.g.gain.value, 0.0001), t);
-      v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
-      try { v.o.stop(t + 0.05); } catch (e) {}
-    });
+    st.cur.forEach(v => fadeOutVoice(v, t, force));
     st.cur = null;
     st.sustain = null;
   }
@@ -618,15 +690,14 @@
     const bpm = Math.min(300, Math.max(30, Number(st.score.bpm) || 120));
     const t = ctx.currentTime;
     const end = t + beats * 60 / bpm;
-    const decayStart = Math.max(t + 0.02, end - Math.min(0.08, beats * 60 / bpm * 0.1));
+    const decayStart = Math.max(t + 0.03, end - Math.min(0.1, beats * 60 / bpm * 0.1));
     st.cur.forEach(v => {
       const vol = v.vol || 0.25;
-      v.g.gain.cancelScheduledValues(t);
-      v.g.gain.setValueAtTime(Math.max(v.g.gain.value, 0.0001), t);
-      v.g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+      holdGain(v.g, t);
+      v.g.gain.linearRampToValueAtTime(vol, Math.min(t + 0.015, decayStart));
       v.g.gain.setValueAtTime(vol, decayStart);
       v.g.gain.exponentialRampToValueAtTime(0.0001, end);
-      try { v.o.stop(end + 0.02); } catch (e) {}
+      try { v.o.stop(end + 0.05); } catch (e) {}
     });
     st.sustain = { bits: st.held.slice(), until: end, voices: st.cur.slice() };
   }
@@ -643,17 +714,18 @@
     if (!st.held.some(Boolean)) return;
     const semis = heldSemis(st);
     if (!semis.length) return;
-    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ensureCtx();
     const vol = 0.25 / Math.sqrt(semis.length);
+    const t = ctx.currentTime;
     st.cur = semis.map(semi => {
       const o = ctx.createOscillator(), g = ctx.createGain();
       o.type = "triangle";
       o.frequency.value = BASE * Math.pow(2, semi / 12);
-      g.gain.setValueAtTime(0.0001, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(vol, ctx.currentTime + 0.01);
-      o.connect(g).connect(ctx.destination);
-      o.start();
-      return { o, g, vol };
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.setTargetAtTime(vol, t, 0.004);
+      o.connect(g).connect(masterGain);
+      o.start(t);
+      return { o, g, vol, start: t };
     });
   }
 
@@ -676,6 +748,7 @@
   }
 
   function releaseAll() {
+    resetFollowBeat();
     sets.forEach(st => {
       st.laneBlocks.forEach((_, k) => laneOnChange(st, k, false));
       st.held = [false, false, false, false];
@@ -749,6 +822,7 @@
       const gap = document.body.classList.contains("kp-mini") ? 8 : SCORE_BOTTOM_GAP;
       const h = Math.max(120, Math.floor(panel.clientHeight - top - gap));
       v.style.height = h + "px";
+      sizeLongTails(st);
     });
   }
 
@@ -827,14 +901,14 @@
     ta.value = st.score.text;
     st.score.el = { box, ta, view, msg, bpm, auto, wrap, bar };
     view.addEventListener("scroll", () => updateBar(st), { passive: true });
-    ta.addEventListener("input", () => { st.score.text = ta.value; sharedCursor = 0; renderScoreView(st); syncCursors(); });
+    ta.addEventListener("input", () => { st.score.text = ta.value; sharedCursor = 0; resetFollowBeat(); renderScoreView(st); syncCursors(); });
     bpm.addEventListener("change", () => {
       st.score.bpm = Math.min(300, Math.max(30, Number(bpm.value) || 120));
       bpm.value = st.score.bpm;
     });
     auto.addEventListener("change", () => { st.score.auto = auto.checked; });
     play.addEventListener("click", () => playScoreSet(st));
-    stop.addEventListener("click", () => { stopScoreSet(st, "停止しました"); sharedCursor = 0; syncCursors(); });
+    stop.addEventListener("click", () => { stopScoreSet(st, "停止しました"); sharedCursor = 0; resetFollowBeat(); syncCursors(); });
     return box;
   }
 
@@ -846,6 +920,39 @@
     el.auto.checked = st.score.auto;
     renderScoreView(st);
     setCursor(st, st.score.cursor || 0);
+  }
+
+  // 延長ノーツの表示: 数字セルから拍数ぶん下へ尾を伸ばす（行は1拍グリッドのまま）
+  (function injectLongNoteCss() {
+    const style = document.createElement("style");
+    style.id = "kp-long-css";
+    style.textContent = [
+      ".kp-row { position:relative; }",
+      ".kp-cell { position:relative; }",
+      ".kp-tail { position:absolute; left:50%; transform:translateX(-50%); top:55%;" +
+        " width:38%; height:calc((var(--dur,1) - 1) * 30px + 12px); border-radius:999px;" +
+        " opacity:.55; pointer-events:none; z-index:3; }",
+    ].join("\n");
+    document.head.appendChild(style);
+  })();
+  function sizeLongTails(st) {
+    const el = st.score.el;
+    if (!el) return;
+    const rows = el.view.querySelectorAll(".kp-row");
+    if (!rows.length) return;
+    let pitch = 0;
+    for (let i = 1; i < rows.length; i++) {
+      if (Number(rows[i].dataset.step) === Number(rows[i - 1].dataset.step) + 1) {
+        pitch = rows[i].offsetTop - rows[i - 1].offsetTop;
+        if (pitch > 0) break;
+      }
+    }
+    if (!pitch) return; // 非表示中はCSSの近似高さのまま
+    const rowH = rows[0].offsetHeight || pitch;
+    el.view.querySelectorAll(".kp-tail").forEach(tail => {
+      const dur = Number(tail.dataset.dur) || 1;
+      tail.style.height = Math.max(8, (dur - 1) * pitch + rowH * 0.45) + "px";
+    });
   }
 
   function renderScoreView(st) {
@@ -878,10 +985,19 @@
           (isDigit ? "font-weight:700;box-shadow:inset 0 0 0 2px rgba(255,255,255,.7);" : "");
         if (isDigit) cell.title = ch + "拍";
         cell.textContent = ch;
+        if (isDigit && Number(ch) > 1) {
+          const tail = document.createElement("span");
+          tail.className = "kp-tail";
+          tail.dataset.dur = ch;
+          tail.style.background = LANE_COLORS[k];
+          tail.style.setProperty("--dur", ch);
+          cell.appendChild(tail);
+        }
         row.appendChild(cell);
       });
       el.view.appendChild(row);
     });
+    sizeLongTails(st);
   }
 
   function setCursor(st, c) {
@@ -909,31 +1025,92 @@
     sets.forEach(st => setCursor(st, sharedCursor));
   }
 
-  function followCheck() {
-    if (sets.some(st => st.score.playing)) return;
-    const targets = sets
+  function followTargets() {
+    return sets
       .map(st => ({ st, steps: parseScore(st.score.text).steps }))
       .filter(t => t.steps.length);
-    if (!targets.length) return;
-    if (!targets.every(t => t.st.score.auto)) return;
-    const maxLen = Math.max.apply(null, targets.map(t => t.steps.length));
+  }
+  function skipRestSteps(targets, c, maxLen) {
     const isRestStep = i => targets.every(t => i >= t.steps.length || !t.steps[i].bits.some(Boolean));
-    let c = Math.min(sharedCursor, maxLen);
     while (c < maxLen && isRestStep(c)) c++;
-    if (c < maxLen) {
-      const ok = targets.every(t =>
-        c >= t.steps.length || t.steps[c].bits.every((b, k) => !!b === t.st.held[k]));
-      if (ok) {
-        // 延長ノーツ（数字セル）は、キーを早く離しても拍数ぶん鳴らし切る
-        targets.forEach(t => {
-          if (c < t.steps.length && t.steps[c].dur > 1) sustainCurrent(t.st, t.steps[c].dur);
-        });
-        c++;
-        while (c < maxLen && isRestStep(c)) c++;
-      }
+    return c;
+  }
+  function shapeExactAt(targets, c) {
+    return targets.every(t =>
+      c >= t.steps.length || t.steps[c].bits.every((b, k) => !!b === t.st.held[k]));
+  }
+  function sustainRow(targets, c) {
+    // 延長ノーツ（数字セル）は、キーを早く離しても拍数ぶん鳴らし切る
+    targets.forEach(t => {
+      if (c < t.steps.length && t.steps[c].dur > 1) sustainCurrent(t.st, t.steps[c].dur);
+    });
+  }
+  // 拍判定のテンポは譜面のある先頭（左）セットのBPM
+  function beatIntervalMs(targets) {
+    const bpm = Math.min(300, Math.max(30, Number(targets[0].st.score.bpm) || 120));
+    return 60000 / bpm;
+  }
+  function scheduleBeatTick(targets) {
+    if (beatTimer !== null) return;
+    const now = performance.now();
+    if (!beatNextAt || beatNextAt <= now) beatNextAt = now + beatIntervalMs(targets);
+    beatTimer = setTimeout(beatTick, Math.max(0, beatNextAt - now));
+  }
+  // 拍の境界でだけ判定する。ラッチ済みの行を1行進め、それ以外は進めない。
+  // 進んだ直後の押しっぱなしは次の行をラッチしない（followCheck は
+  // 押下/離しイベントでしか呼ばれないため）。
+  function beatTick() {
+    beatTimer = null;
+    if (sets.some(st => st.score.playing)) { resetFollowBeat(); return; }
+    const targets = followTargets();
+    if (targets.length < 2 || !targets.every(t => t.st.score.auto)) { resetFollowBeat(); return; }
+    const maxLen = Math.max.apply(null, targets.map(t => t.steps.length));
+    let c = skipRestSteps(targets, Math.min(sharedCursor, maxLen), maxLen);
+    if (beatLatched && beatLatchedCursor === c && c < maxLen) {
+      c = skipRestSteps(targets, c + 1, maxLen);
+      beatLatched = false;
+      beatLatchedCursor = -1;
+      beatIdleTicks = 0;
+    } else {
+      beatIdleTicks++;
     }
     sharedCursor = c;
     syncCursors();
+    if (c >= maxLen || beatIdleTicks > 8) { resetFollowBeat(); return; }
+    beatNextAt += beatIntervalMs(targets);
+    scheduleBeatTick(targets);
+  }
+
+  function followCheck() {
+    if (sets.some(st => st.score.playing)) { resetFollowBeat(); return; }
+    const targets = followTargets();
+    if (!targets.length) return;
+    if (!targets.every(t => t.st.score.auto)) return;
+    const maxLen = Math.max.apply(null, targets.map(t => t.steps.length));
+    let c = skipRestSteps(targets, Math.min(sharedCursor, maxLen), maxLen);
+    if (targets.length < 2) {
+      // 1セットだけのときは従来通り即時判定（同じレーン内のQoLを保つ）
+      if (c < maxLen && shapeExactAt(targets, c)) {
+        sustainRow(targets, c);
+        c = skipRestSteps(targets, c + 1, maxLen);
+      }
+      sharedCursor = c;
+      syncCursors();
+      return;
+    }
+    // 複数セットは拍判定。音は押した瞬間に鳴り（update側）、
+    // 進行だけが次の拍に揃う。区間内に正しい形が揃えばラッチするので、
+    // 拍より先に離してもその行は進むが、押しっぱなしのまま次の行が
+    // 進むことはない（次の行には新しい押下/離しが要る）。
+    if (c !== sharedCursor) { sharedCursor = c; syncCursors(); }
+    if (c >= maxLen) { resetFollowBeat(); return; }
+    if (shapeExactAt(targets, c) && !(beatLatched && beatLatchedCursor === c)) {
+      beatLatched = true;
+      beatLatchedCursor = c;
+      beatIdleTicks = 0;
+      sustainRow(targets, c);
+      scheduleBeatTick(targets);
+    }
   }
 
   // 現在位置のバーを、現在の行の見た目の位置に合わせる（楽譜欄のスクロールに追従）
@@ -948,7 +1125,15 @@
     const visible = y + h > 0 && y < el.view.clientHeight;
     el.bar.style.display = visible ? "block" : "none";
     el.bar.style.top = y + "px";
-    el.bar.style.height = h + "px";
+    // 延長ノーツの行は、バーも拍数ぶん下へ伸ばす
+    const dur = (steps[st.score.cursor] && steps[st.score.cursor].dur) || 1;
+    let barH = h;
+    if (dur > 1) {
+      const next = el.view.querySelector('[data-step="' + (st.score.cursor + 1) + '"]');
+      const pitch = next ? next.offsetTop - row.offsetTop : h;
+      if (pitch > 0) barH = h + (dur - 1) * pitch;
+    }
+    el.bar.style.height = barH + "px";
   }
 
   function highlightStep(st, i) {
@@ -967,7 +1152,8 @@
 
   function stopScoreSet(st, msg) {
     st.score.playing = false;
-    st.score.nodes.forEach(o => { try { o.stop(); } catch (e) {} });
+    // 即停止は破裂音になるので、鳴っている音は短くフェードして止める
+    if (ctx) st.score.nodes.forEach(v => fadeOutVoice(v, ctx.currentTime, true));
     st.score.nodes = [];
     st.score.timers.forEach(clearTimeout);
     st.score.timers = [];
@@ -977,12 +1163,13 @@
   }
 
   function playScoreSet(st) {
+    resetFollowBeat();
     const parsed = parseScore(st.score.text);
     stopScoreSet(st);
     if (parsed.error) { st.score.el.msg.textContent = parsed.error; return; }
     if (!parsed.steps.length) { st.score.el.msg.textContent = "音符がありません"; return; }
     st.score.playing = true;
-    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ensureCtx();
     if (ctx.state === "suspended") ctx.resume();
     const bpm = Math.min(300, Math.max(30, Number(st.score.bpm) || 120));
     const dur = 60 / bpm;
@@ -1001,21 +1188,30 @@
         const o = ctx.createOscillator(), g = ctx.createGain();
         o.type = "triangle";
         o.frequency.value = BASE * Math.pow(2, semi / 12);
+        const attack = Math.min(0.01, noteDur * 0.3);
         g.gain.setValueAtTime(0.0001, s0);
-        g.gain.exponentialRampToValueAtTime(vol, s0 + 0.01);
-        g.gain.setValueAtTime(vol, s0 + noteDur * 0.8);
-        g.gain.exponentialRampToValueAtTime(0.0001, s0 + noteDur * 0.95);
-        o.connect(g).connect(ctx.destination);
+        g.gain.linearRampToValueAtTime(vol, s0 + attack);
+        g.gain.setValueAtTime(vol, Math.max(s0 + attack, s0 + noteDur - RELEASE_SEC));
+        g.gain.exponentialRampToValueAtTime(0.0001, s0 + noteDur);
+        o.connect(g).connect(masterGain);
         o.start(s0);
-        o.stop(s0 + noteDur);
-        st.score.nodes.push(o);
+        o.stop(s0 + noteDur + 0.05);
+        st.score.nodes.push({ o, g, vol, start: s0 });
       });
     });
     const total = parsed.steps.length;
-    parsed.steps.forEach((_, i) => {
+    parsed.steps.forEach((step, i) => {
       st.score.timers.push(setTimeout(() => {
         highlightStep(st, i);
         st.score.el.msg.textContent = (i + 1) + " / " + total;
+        // ロールにも出す。ブロックの長さはセルごとの拍数に比例する
+        const now = performance.now() / 1000;
+        step.bits.forEach((b, k) => {
+          if (!b) return;
+          const cellDur = step.cells && step.cells[k] >= "1" && step.cells[k] <= "9"
+            ? Number(step.cells[k]) : 1;
+          st.laneBlocks[k].push({ s: now, e: now + cellDur * dur });
+        });
       }, i * dur * 1000));
     });
     st.score.timers.push(setTimeout(() => {
@@ -1033,7 +1229,14 @@
       arr.push({ s: now, e: null });
     } else {
       const last = arr[arr.length - 1];
-      if (last && last.e === null) last.e = now;
+      if (last && last.e === null) {
+        // 延長ノーツは離鍵後も鳴り終わるまでロールに残す（長さ＝拍数）
+        if (st.sustain && ctx && st.sustain.bits[k] && ctx.currentTime < st.sustain.until) {
+          last.e = now + (st.sustain.until - ctx.currentTime);
+        } else {
+          last.e = now;
+        }
+      }
     }
   }
 
@@ -1220,6 +1423,7 @@
       "body.kp-mini #keyano-panel > div { height:100% !important; min-height:0 !important; gap:8px !important; padding:0 !important; }",
       // セット数・設定保存/読み込みの行だけ隠す（譜面ストアは残す）
       "body.kp-mini #keyano-panel > div > div.kp-sub:not(.kp-store) { display:none !important; }",
+      "body.kp-mini .kp-volume { display:none !important; }",
       "body.kp-mini .kp-store { flex:none !important; max-width:100% !important; }",
       // セット列は残りの高さを全部使い、譜面が画面下まで伸びる
       "body.kp-mini #kp-sets { flex:1 1 auto !important; min-height:0 !important; flex-wrap:nowrap !important; align-items:stretch !important; gap:10px !important; }",
@@ -1259,6 +1463,7 @@
   $("kp-saveBtn").addEventListener("click", saveSettings);
   $("kp-loadBtn").addEventListener("click", () => loadSettings(false));
 
+  buildVolumeUi();
   buildScoreStore();
   buildSets();
   loadSettings(true);
@@ -1294,6 +1499,9 @@
       if (cw) cw.style.display = "";
     },
     frame() {},
-    _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, parseMini, applyMini, isMini: () => mini },
+    _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, parseMini, applyMini, isMini: () => mini,
+      beatState: () => ({ latched: beatLatched, latchedCursor: beatLatchedCursor, timer: beatTimer !== null }),
+      getVolume: () => volumePct, setVolume,
+      sizeLongTails },
   };
 })();
