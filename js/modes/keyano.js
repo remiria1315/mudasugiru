@@ -806,9 +806,33 @@
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
     saveBtn.textContent = "現在の構成を保存";
+    // 全部再生/全部停止（miniでも譜面ストアは残るのでここに置く）
+    const playAllBtn = document.createElement("button");
+    playAllBtn.type = "button";
+    playAllBtn.className = "kp-play-all";
+    playAllBtn.textContent = "全部再生";
+    playAllBtn.style.cssText = "font-weight:600;";
+    const stopAllBtn = document.createElement("button");
+    stopAllBtn.type = "button";
+    stopAllBtn.className = "kp-stop-all";
+    stopAllBtn.textContent = "全部停止";
+    playAllBtn.addEventListener("click", () => {
+      // テンポは譜面のある一番左のセットのBPM
+      const master = sets.find(st => {
+        const p = parseScore(st.score.text);
+        return !p.error && p.steps.length;
+      }) || sets[0];
+      playAllScores(master);
+    });
+    stopAllBtn.addEventListener("click", () => {
+      stopAllScores(sets[0]);
+      sharedCursor = 0; resetFollowBeat(); syncCursors();
+    });
     row.appendChild(label);
     row.appendChild(nameInp);
     row.appendChild(saveBtn);
+    row.appendChild(playAllBtn);
+    row.appendChild(stopAllBtn);
     box.appendChild(row);
     const listEl = document.createElement("div");
     listEl.style.cssText = "display:flex;flex-direction:column;gap:4px;width:100%;";
@@ -1487,8 +1511,8 @@
       bpm.value = st.score.bpm;
     });
     auto.addEventListener("change", () => { st.score.auto = auto.checked; });
-    play.addEventListener("click", () => playScoreSet(st));
-    stop.addEventListener("click", () => { stopScoreSet(st, "停止しました"); sharedCursor = 0; resetFollowBeat(); syncCursors(); });
+    play.addEventListener("click", () => playAllScores(st));
+    stop.addEventListener("click", () => { stopAllScores(st); sharedCursor = 0; resetFollowBeat(); syncCursors(); });
     return box;
   }
 
@@ -1746,8 +1770,7 @@
   // 押し直しが要る）。休符（____）のセットは「何も押していない」が正解。
   // 全セット休符/終了済みの行は自動で飛ばす。譜面が終わったセットと
   // 譜面の無いセットは判定から外れる。長さが違う譜面は長い方に合わせる。
-  // オートスクロールがオフのセットがある間は進行しない。自動再生中も進行しない
-  // （再生はセットごとに独立）。
+  // オートスクロールがオフのセットがある間は進行しない。自動再生中も進行しない。
   function syncCursors() {
     sets.forEach(st => setCursor(st, sharedCursor));
   }
@@ -1928,18 +1951,39 @@
     if (msg && el) el.msg.textContent = msg;
   }
 
-  function playScoreSet(st) {
+  // 自動再生は全セット同時開始。押したセットのBPMを全セット共通のテンポにして、
+  // 同じ開始時刻 t0 でスケジュールするので、コードとメロディがずれない。
+  // 譜面の無いセットは飛ばし、パースエラーのセットはそのセットにだけ表示する。
+  function playAllScores(master) {
     resetFollowBeat();
-    const parsed = parseScore(st.score.text);
-    stopScoreSet(st);
-    if (parsed.error) { st.score.el.msg.textContent = parsed.error; return; }
-    if (!parsed.steps.length) { st.score.el.msg.textContent = "音符がありません"; return; }
-    st.score.playing = true;
+    if (!master) master = sets[0];
+    const parsedAll = sets.map(st => ({ st, parsed: parseScore(st.score.text) }));
+    const targets = parsedAll.filter(p => !p.parsed.error && p.parsed.steps.length);
+    // 1セットのエラーで他を止めない。エラーはそのセットにだけ表示する。
+    parsedAll.forEach(p => {
+      if (p.parsed.error && p.st.score.el) p.st.score.el.msg.textContent = p.parsed.error;
+    });
+    if (!targets.length) {
+      if (master && master.score.el && !parsedAll.find(p => p.st === master).parsed.error)
+        master.score.el.msg.textContent = "音符がありません";
+      return;
+    }
+    sets.forEach(st => stopScoreSet(st));
     ensureCtx();
     if (ctx.state === "suspended") ctx.resume();
-    const bpm = Math.min(360, Math.max(30, Number(st.score.bpm) || 120));
-    const dur = 60 / bpm;
+    const bpm = Math.min(360, Math.max(30, Number(master.score.bpm) || 120));
     const t0 = ctx.currentTime + 0.05;
+    sharedCursor = 0;
+    targets.forEach(p => scheduleScoreSet(p.st, p.parsed, t0, bpm));
+  }
+
+  function stopAllScores(master) {
+    sets.forEach(st => stopScoreSet(st, st === master ? "停止しました" : null));
+  }
+
+  function scheduleScoreSet(st, parsed, t0, bpm) {
+    st.score.playing = true;
+    const dur = 60 / bpm;
     let endBeat = parsed.steps.length;
     parsed.steps.forEach((step, i) => {
       const bits = step.bits;
@@ -2657,7 +2701,7 @@
       getRelease: () => releaseSec, setRelease,
       liveVoiceCount: () => liveVoices.size,
       releaseHeldKeys, releaseAll,
-      sizeLongTails, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
+      sizeLongTails, playAllScores, stopAllScores, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
       getSets: () => sets, parseMidi, convertMidi, guessMidiTracks, midiTrackInfo },
   };
 })();
