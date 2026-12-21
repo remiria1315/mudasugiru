@@ -837,6 +837,17 @@
     row.appendChild(saveBtn);
     row.appendChild(playAllBtn);
     row.appendChild(stopAllBtn);
+    // 軽量描画: 再生中のロール/譜面描画を間引く（音途切れ対策）。
+    // 自動でも重ければ段階的に落とすが、手動で常時ONにもできる。
+    const liteL = document.createElement("label");
+    const liteCb = document.createElement("input");
+    liteCb.type = "checkbox";
+    liteCb.checked = liteForced;
+    liteCb.addEventListener("change", () => setLiteForced(liteCb.checked));
+    liteL.appendChild(liteCb);
+    liteL.appendChild(document.createTextNode(" 軽量描画"));
+    liteL.title = "再生中のロール・譜面描画を間引いて音途切れを防ぐ（重い譜面では自動でも有効化）";
+    row.appendChild(liteL);
     box.appendChild(row);
     const listEl = document.createElement("div");
     listEl.style.cssText = "display:flex;flex-direction:column;gap:4px;width:100%;";
@@ -1559,6 +1570,8 @@
       // 画面外の行は描画をサボる（数千行×多セットでもスクロールが軽い）。
       // 尾がはみ出す行は paint containment で切れるので除外する。
       ".kp-row:not(.kp-has-tail) { content-visibility:auto; contain-intrinsic-size:auto 30px; }",
+      ".kp-row { contain:layout paint; }",
+      ".kp-bar { will-change:transform; }",
       ".kp-cell { position:relative; }",
       ".kp-tail { position:absolute; left:50%; transform:translateX(-50%); top:55%;" +
         " width:38%; height:calc((var(--dur,1) - 1) * 30px + 12px); border-radius:999px;" +
@@ -1959,7 +1972,7 @@
     const visible = y + h > 0 && y < viewH;
     el.bar.style.display = visible ? "block" : "none";
     if (!visible) return;
-    el.bar.style.top = y + "px";
+    el.bar.style.transform = "translateY(" + y + "px)"; // top書き換えより安い
     // 延長ノーツの行は、バーも拍数ぶん下へ伸ばす
     const dur = (steps[cur] && steps[cur].dur) || 1;
     let barH = h;
@@ -1967,7 +1980,7 @@
       const pitch = (cur + 1 < offs.length) ? offs[cur + 1] - offs[cur] : h;
       if (pitch > 0) barH = h + (dur - 1) * pitch;
     }
-    el.bar.style.height = barH + "px";
+    if (el.bar._h !== barH) { el.bar._h = barH; el.bar.style.height = barH + "px"; }
   }
   // スクロール中のバー更新はフレームに1回まで
   function queueUpdateBar(st) {
@@ -1982,7 +1995,7 @@
     st.score.cursor = i;
     const row = (st.score.rowEls || [])[i];
     if (!row) return;
-    if (st.score.auto) {
+    if (st.score.auto && !(st.score.playing && liteLevel >= 2)) {
       // 楽譜欄の中だけをスクロールする（画面全体は動かさない）。
       // 高速再生では smooth スクロールが常時アニメーションになって重いので
       // 即時スクロールにする。ゆっくりした追従のときだけ smooth。
@@ -2000,10 +2013,50 @@
     updateBar(st);
   }
 
+  // ---------- 軽量描画（再生中の描画間引き） ----------
+  // バックグラウンドでは途切れない＝前景の描画（多セットのロールcanvas＋
+  // 譜面スクロール）がボトルネック。再生中は描画を段階的に間引く:
+  //   level1: ロール15fps・譜面ハイライト5Hz・進捗1Hz
+  //   level2: ロール4fps・譜面ハイライト1Hz（スクロールなし）・ロールブロック生成停止
+  // 譜面規模で初期レベルを決め、フレーム時間が長ければ自動で上げる。
+  let liteForced = false;
+  try { liteForced = localStorage.getItem("kpLiteRender") === "1"; } catch (e) {}
+  let liteLevel = 0; // 再生中のみ有効。停止で0に戻る（手動ONは次回再生で再適用）
+  function setLiteForced(on) {
+    liteForced = !!on;
+    try { localStorage.setItem("kpLiteRender", on ? "1" : "0"); } catch (e) {}
+    if (on && playback) liteLevel = Math.max(liteLevel, 2);
+  }
+  function initialLiteLevel(targets, bpm) {
+    if (liteForced) return 2;
+    const total = targets.reduce((a, t) => a + t.parsed.steps.length, 0);
+    if (targets.length >= 9 || total >= 20000) return 2;
+    if (targets.length >= 5 || total >= 8000 || bpm >= 360) return 1;
+    return 0;
+  }
+  // フレーム時間の移動平均。重ければ再生中に自動劣化する
+  let frameDtEma = 16, frameSlowCount = 0, lastFramePerf = 0;
+  function noteFrameTime(nowMs) {
+    if (lastFramePerf) {
+      const dt = nowMs - lastFramePerf;
+      if (dt > 0 && dt < 250) frameDtEma = frameDtEma * 0.9 + dt * 0.1;
+    }
+    lastFramePerf = nowMs;
+    if (!playback || liteLevel >= 2) { frameSlowCount = 0; return; }
+    if (frameDtEma > 26) {
+      if (++frameSlowCount >= 30) {
+        liteLevel++;
+        frameSlowCount = 0;
+        frameDtEma = 16;
+        flash("重いので軽量描画を強めました（level " + liteLevel + "）");
+      }
+    } else frameSlowCount = 0;
+  }
+
   // ---------- 自動再生スケジューラ ----------
   // 以前は全ステップ分の setTimeout と全音のオシレータを最初に作っていた。
   // 完全再現（数千ステップ×多セット）では数万タイマー＋数万ノードになり重い。
-  // 今は単一タイマーが少し先（0.35秒）までだけ音を予約し、表示更新も
+  // 今は単一タイマーが少し先（0.8秒）までだけ音を予約し、表示更新も
   // 現在ステップが変わったときだけ行う。
   let playback = null; // { t0, dur, endBeat, timer, targets:[{st,parsed,next,uiStep,msgStep}] }
   function scheduleStepVoice(st, step, s0, dur) {
@@ -2030,7 +2083,7 @@
   function playbackTick() {
     if (!playback || !ctx) return;
     const now = ctx.currentTime;
-    const horizon = now + 0.35;
+    const horizon = now + 0.8; // 描画ジャンクで音が飢えないよう先読みを拡大
     const uiStep = Math.floor((now - playback.t0) / playback.dur);
     const nowPerf = performance.now() / 1000;
     playback.targets.forEach(t => {
@@ -2042,10 +2095,15 @@
       // 鳴り終わった予約ボイスは台帳側で消える。参照だけ間引く
       if (t.st.score.nodes.length > 256) t.st.score.nodes = t.st.score.nodes.filter(v => liveVoices.has(v));
       const cur = Math.min(uiStep, steps.length - 1);
-      if (uiStep >= 0 && cur !== t.uiStep) {
+      // 軽量描画中は表示更新を間引く（音の予約は上のwhileで毎回やる）。
+      // uiStepは進めないので、次に描くとき現在位置へ一気に追いつく。
+      const uiInterval = liteLevel >= 2 ? 1000 : liteLevel === 1 ? 200 : 0;
+      const uiDue = !uiInterval || nowPerf * 1000 - (t.lastUiMs || 0) >= uiInterval;
+      if (uiStep >= 0 && cur !== t.uiStep && uiDue) {
+        t.lastUiMs = nowPerf * 1000;
         // ロール用ブロックは表示範囲（直近）だけ。飛んだステップは作らない
         const from = Math.max(t.uiStep + 1, uiStep - 2, 0);
-        for (let i = from; i <= cur; i++) {
+        for (let i = liteLevel >= 2 ? cur + 1 : from; i <= cur; i++) {
           const step = steps[i];
           const age = (uiStep - i) * playback.dur;
           step.bits.forEach((b, k) => {
@@ -2059,7 +2117,7 @@
         }
         t.uiStep = cur;
         highlightStep(t.st, cur);
-        if (t.msgStep !== cur && (cur % 4 === 0 || playback.dur >= 0.25)) {
+        if (t.msgStep !== cur && (liteLevel ? (cur % 16 === 0) : (cur % 4 === 0 || playback.dur >= 0.25))) {
           t.msgStep = cur;
           if (t.st.score.el) t.st.score.el.msg.textContent = (cur + 1) + " / " + steps.length;
         }
@@ -2069,6 +2127,7 @@
       const done = playback.targets;
       clearInterval(playback.timer);
       playback = null;
+      liteLevel = 0;
       done.forEach(t => {
         t.st.score.nodes = [];
         t.st.score.playing = false;
@@ -2080,6 +2139,7 @@
     if (!playback) return;
     clearInterval(playback.timer);
     playback = null;
+    liteLevel = 0;
   }
 
   function stopScoreSet(st, msg) {
@@ -2130,6 +2190,8 @@
       return { st: p.st, parsed: p.parsed, next: 0, uiStep: -1, msgStep: -1 };
     });
     sharedCursor = 0;
+    liteLevel = initialLiteLevel(pbTargets, bpm);
+    if (liteLevel) flash("軽量描画で再生します（level " + liteLevel + "）");
     playback = { t0: ctx.currentTime + 0.05, dur, endBeat, timer: null, targets: pbTargets };
     playbackTick();
     playback.timer = setInterval(playbackTick, 25);
@@ -2308,9 +2370,16 @@
     }
   }
 
+  let lastRollMs = 0;
   function drawLaneFrame() {
     if (!active) return;
-    const now = performance.now() / 1000;
+    const nowMs = performance.now();
+    noteFrameTime(nowMs);
+    const now = nowMs / 1000;
+    // 軽量描画中はロールcanvasの再描画を間引く（多セット×大canvasが一番重い）
+    const rollInterval = playback ? (liteLevel >= 2 ? 250 : liteLevel === 1 ? 66 : 0) : 0;
+    const rollDue = !rollInterval || nowMs - lastRollMs >= rollInterval;
+    if (rollDue) lastRollMs = nowMs;
     sets.forEach(st => {
       // 鍵盤は押下状態が変わったときだけ描き直す（自動再生中は静止画）
       const kbSig = st.held.join("") + "|" + st.scale + "|" + st.transpose + "|" + (st.chord ? 1 : 0);
@@ -2320,7 +2389,7 @@
       }
       // ロールはブロックがある間だけ。空になったら1回だけ消して止まる
       const hasBlocks = st.laneBlocks.some(a => a.length);
-      if (hasBlocks || st._laneWasBusy) {
+      if (rollDue && (hasBlocks || st._laneWasBusy)) {
         drawLanes(st, now);
         st._laneWasBusy = st.laneBlocks.some(a => a.length);
       }
@@ -3174,6 +3243,7 @@
     _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, parseMini, applyMini, isMini: () => mini,
       beatState: () => ({ latched: beatLatched, latchedCursor: beatLatchedCursor, queued: beatQueuedCursor, timer: beatTimer !== null }),
       getVolume: () => volumePct, setVolume,
+      getLite: () => ({ forced: liteForced, level: liteLevel }), setLiteForced, initialLiteLevel,
       getRelease: () => releaseSec, setRelease,
       liveVoiceCount: () => liveVoices.size,
       releaseHeldKeys, releaseAll,
