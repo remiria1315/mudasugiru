@@ -1612,8 +1612,8 @@
     if (!active) return;
     const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
     if (tag === "input" || tag === "textarea" || tag === "select") return;
-    // Ctrl+Shift+I でMIDI出力専用モード切替（#piano <-> #piano&midiout）
-    if (e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "i") {
+    // Ctrl+I でMIDI出力専用モード切替（#piano <-> #piano&midiout）。入力欄では効かせない（上の判定）
+    if (e.ctrlKey && !e.shiftKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "i") {
       e.preventDefault();
       e.stopImmediatePropagation();
       location.hash = parseMidiOutMode() ? "#piano" : "#piano&midiout";
