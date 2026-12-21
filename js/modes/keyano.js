@@ -745,7 +745,9 @@
       const v = st.score && st.score.el && st.score.el.view;
       if (!v) return;
       const top = v.getBoundingClientRect().top - pr.top;
-      const h = Math.max(120, Math.floor(panel.clientHeight - top - SCORE_BOTTOM_GAP));
+      // miniでは下部バーが無いので画面下まで伸ばす
+      const gap = document.body.classList.contains("kp-mini") ? 8 : SCORE_BOTTOM_GAP;
+      const h = Math.max(120, Math.floor(panel.clientHeight - top - gap));
       v.style.height = h + "px";
     });
   }
@@ -1210,26 +1212,32 @@
     const style = document.createElement("style");
     style.id = "kp-mini-css";
     style.textContent = [
-      "body.kp-mini #top-header, body.kp-mini #btn-ui-restore { display:none !important; }",
-      "body.kp-mini #keyano-panel { padding:8px !important; overflow-y:auto !important; }",
-      "body.kp-mini #keyano-panel > div { gap:8px !important; padding:0 !important; }",
+      // 下部の反転/揺らす/リセット等の共通フッターも隠す
+      "body.kp-mini #top-header, body.kp-mini #btn-ui-restore, body.kp-mini #toolbox-footer { display:none !important; }",
+      // ルートはスクロールさせず、画面高(100dvh)にぴったり収める
+      "body.kp-mini { height:100dvh !important; overflow:hidden !important; }",
+      "body.kp-mini #keyano-panel { height:100dvh !important; padding:8px !important; overflow:hidden !important; box-sizing:border-box !important; }",
+      "body.kp-mini #keyano-panel > div { height:100% !important; min-height:0 !important; gap:8px !important; padding:0 !important; }",
       // セット数・設定保存/読み込みの行だけ隠す（譜面ストアは残す）
       "body.kp-mini #keyano-panel > div > div.kp-sub:not(.kp-store) { display:none !important; }",
-      "body.kp-mini .kp-store { max-width:100% !important; }",
-      "body.kp-mini #kp-sets { gap:10px !important; }",
-      "body.kp-mini #kp-sets > div { gap:6px !important; }",
+      "body.kp-mini .kp-store { flex:none !important; max-width:100% !important; }",
+      // セット列は残りの高さを全部使い、譜面が画面下まで伸びる
+      "body.kp-mini #kp-sets { flex:1 1 auto !important; min-height:0 !important; flex-wrap:nowrap !important; align-items:stretch !important; gap:10px !important; }",
+      "body.kp-mini #kp-sets > div { flex:1 1 0 !important; min-width:0 !important; min-height:0 !important; height:100% !important; gap:6px !important; }",
       // ロールとキーだけ: 鍵盤グラフィックは隠す
-      "body.kp-mini .kp-lane-view { width:420px !important; max-width:94vw !important; gap:6px !important; }",
+      "body.kp-mini .kp-lane-view { flex:none !important; width:100% !important; max-width:100% !important; gap:6px !important; }",
       "body.kp-mini .kp-lane-kb { display:none !important; }",
-      "body.kp-mini .kp-lane-cv { height:30vh !important; min-height:150px !important; }",
+      "body.kp-mini .kp-lane-cv { height:26dvh !important; min-height:120px !important; }",
       "body.kp-mini .kp-lpad { height:56px !important; }",
       // カードは譜面だけ: 設定ヘッダー・音名・キー割り当て等を隠す
-      "body.kp-mini .kp-card { width:420px !important; max-width:94vw !important; padding:0 !important; border:none !important; gap:0 !important; }",
+      "body.kp-mini .kp-card { flex:1 1 auto !important; min-height:0 !important; width:100% !important; max-width:100% !important; padding:0 !important; border:none !important; gap:0 !important; }",
       "body.kp-mini .kp-card > :not(.kp-score) { display:none !important; }",
-      "body.kp-mini .kp-score { border-top:none !important; padding-top:0 !important; margin-top:0 !important; }",
-      // 譜面はビューだけ: タイトル・BPM/再生等の操作行・編集欄を隠す
+      "body.kp-mini .kp-score { flex:1 1 auto !important; min-height:0 !important; border-top:none !important; padding-top:0 !important; margin-top:0 !important; }",
+      // 譜面はビューだけ: タイトル・BPM/再生等の操作行・編集欄を隠す。
+      // ビューは残りの高さいっぱい（スクロールは譜面内だけ）
       "body.kp-mini .kp-score > :not(.kp-score-wrap) { display:none !important; }",
-      "body.kp-mini .kp-view { height:28vh !important; min-height:140px !important; }",
+      "body.kp-mini .kp-score-wrap { flex:1 1 auto !important; min-height:0 !important; }",
+      "body.kp-mini .kp-view { height:100% !important; min-height:0 !important; }",
     ].join("\n");
     document.head.appendChild(style);
   })();
