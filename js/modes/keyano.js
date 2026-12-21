@@ -46,7 +46,6 @@
   let ctx = null;
   let sets = [];
   let active = false;
-  let laneBlocks = [[], [], [], []];
   let laneRaf = 0;
 
   const $ = (id) => document.getElementById(id);
@@ -195,6 +194,7 @@
     for (let s = 0; s < numSets; s++) {
       const st = {
         held: [false,false,false,false], cur: null, chord: false,
+        laneBlocks: [[], [], [], []], lane: null,
         map: defaultMap(s), scale: SCALE_NAMES[0], transpose: 0,
         score: { text: "", bpm: 120, auto: true, timers: [], nodes: [], el: null, cursor: 0, playing: false }
       };
@@ -289,7 +289,12 @@
       }
       box.appendChild(mapRow);
       box.appendChild(buildScoreBox(st, s));
-      wrap.appendChild(box);
+      // セット数によらず同じ表示形式: レーン表示 + カードをセットごとに並べる
+      const unit = document.createElement("div");
+      unit.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:16px;max-width:100%;";
+      unit.appendChild(buildLaneView(st));
+      unit.appendChild(box);
+      wrap.appendChild(unit);
       st.el = box;
       st.sel = sel;
       st.tr = tr;
@@ -382,7 +387,7 @@
     st.el.querySelectorAll(".kp-pk")[k].style.transform = "translateY(6px)";
     update(st);
     followCheck(st);
-    if (st === sets[0]) laneOnChange(k, true);
+    laneOnChange(st, k, true);
   }
 
   function release(st, k) {
@@ -390,12 +395,12 @@
     st.held[k] = false;
     st.el.querySelectorAll(".kp-pk")[k].style.transform = "";
     update(st);
-    if (st === sets[0]) laneOnChange(k, false);
+    laneOnChange(st, k, false);
   }
 
   function releaseAll() {
-    laneBlocks.forEach((_, k) => laneOnChange(k, false));
     sets.forEach(st => {
+      st.laneBlocks.forEach((_, k) => laneOnChange(st, k, false));
       st.held = [false, false, false, false];
       if (st.el) st.el.querySelectorAll(".kp-pk").forEach(b => { b.style.transform = ""; });
       update(st);
@@ -703,9 +708,9 @@
     }, total * dur * 1000 + 100));
   }
 
-  // ---------- 1セット用のレーン表示 ----------
-  function laneOnChange(k, down) {
-    const arr = laneBlocks[k];
+  // ---------- レーン表示（セットごと。セット数で形式は変えない） ----------
+  function laneOnChange(st, k, down) {
+    const arr = st.laneBlocks[k];
     const now = performance.now() / 1000;
     if (down) {
       arr.push({ s: now, e: null });
@@ -716,20 +721,56 @@
   }
 
   function layoutLaneView() {
-    const single = numSets === 1;
-    $("kp-lane-view").style.display = single ? "flex" : "none";
-    sets.forEach((st, i) => {
+    // 旧・全体で1つのレーン表示は使わない（各セットが自前のレーン表示を持つ）
+    const legacy = $("kp-lane-view");
+    if (legacy) legacy.style.display = "none";
+    sets.forEach(st => {
       if (!st.el) return;
+      // カード内のグリッドパッド/鍵盤帯はレーン表示と重複するので常時隠す
       st.el.querySelectorAll(".kp-pads,.kp-kb").forEach(el => {
-        el.style.display = single && i === 0 ? "none" : el.dataset.d;
+        el.style.display = "none";
       });
     });
     sizeLaneCanvases();
   }
 
+  function buildLaneView(st) {
+    const view = document.createElement("div");
+    view.className = "kp-lane-view";
+    view.style.cssText = "display:flex;width:480px;max-width:100%;flex-direction:column;gap:6px;";
+    const kb = document.createElement("canvas");
+    kb.className = "kp-lane-kb";
+    kb.style.cssText = "width:100%;height:84px;display:block;border-radius:6px;";
+    const cv = document.createElement("canvas");
+    cv.className = "kp-lane-cv";
+    cv.style.cssText = "width:100%;height:340px;display:block;border-radius:8px;background:#121317;";
+    const pads = document.createElement("div");
+    pads.className = "kp-lane-pads";
+    pads.style.cssText = "display:grid;grid-template-columns:repeat(4,1fr);gap:6px;";
+    for (let k = 0; k < 4; k++) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "kp-lpad";
+      b.style.cssText = "height:72px;border:none;border-radius:12px;background:" + LANE_COLORS[k] + ";touch-action:none;";
+      b.addEventListener("pointerdown", e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} press(st, k); });
+      b.addEventListener("pointerup", () => release(st, k));
+      b.addEventListener("pointercancel", () => release(st, k));
+      b.addEventListener("lostpointercapture", () => release(st, k));
+      b.addEventListener("pointerleave", () => release(st, k));
+      pads.appendChild(b);
+    }
+    view.appendChild(kb);
+    view.appendChild(cv);
+    view.appendChild(pads);
+    st.lane = { view, kb, cv, pads };
+    return view;
+  }
+
   function sizeLaneCanvases() {
     const dpr = window.devicePixelRatio || 1;
-    [$("kp-lane-kb"), $("kp-lane-cv")].forEach(c => {
+    const canvases = [];
+    sets.forEach(st => { if (st.lane) canvases.push(st.lane.kb, st.lane.cv); });
+    canvases.forEach(c => {
       if (!c) return;
       const r = c.getBoundingClientRect();
       if (!r.width || !r.height) return;
@@ -752,12 +793,11 @@
     return (o * 7 + BLACK_LEFT[pc] + 1) * ww;
   }
 
-  function drawLaneKeyboard() {
-    const c = $("kp-lane-kb");
+  function drawLaneKeyboard(st) {
+    const c = st.lane && st.lane.kb;
     if (!c || !c.width) return;
     const { ctx: g, w, h } = ctxOf(c);
     g.clearRect(0, 0, w, h);
-    const st = sets[0];
     const ww = w / KB_WHITE;
     const kH = h - 14;
     const bw = ww * 0.62;
@@ -795,8 +835,8 @@
     }
   }
 
-  function drawLanes(now) {
-    const c = $("kp-lane-cv");
+  function drawLanes(st, now) {
+    const c = st.lane && st.lane.cv;
     if (!c || !c.width) return;
     const { ctx: g, w, h } = ctxOf(c);
     g.clearRect(0, 0, w, h);
@@ -806,7 +846,7 @@
       const x = k * laneW;
       g.fillStyle = "#1b1c21";
       g.fillRect(x + 2, 0, laneW - 4, h);
-      const arr = laneBlocks[k];
+      const arr = st.laneBlocks[k];
       while (arr.length && arr[0].e !== null && now - arr[0].e > h / pps + 1) arr.shift();
       g.fillStyle = LANE_COLORS[k];
       arr.forEach(b => {
@@ -825,29 +865,14 @@
 
   function drawLaneFrame() {
     if (!active) return;
-    if (numSets === 1) {
-      const now = performance.now() / 1000;
-      drawLaneKeyboard();
-      drawLanes(now);
-    }
+    const now = performance.now() / 1000;
+    sets.forEach(st => {
+      drawLaneKeyboard(st);
+      drawLanes(st, now);
+    });
     laneRaf = requestAnimationFrame(drawLaneFrame);
   }
 
-  function buildLanePads() {
-    const wrap = $("kp-lane-pads");
-    for (let k = 0; k < 4; k++) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "kp-lpad";
-      b.style.cssText = "height:72px;border:none;border-radius:12px;background:" + LANE_COLORS[k] + ";touch-action:none;";
-      b.addEventListener("pointerdown", e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} if (sets[0]) press(sets[0], k); });
-      b.addEventListener("pointerup", () => { if (sets[0]) release(sets[0], k); });
-      b.addEventListener("pointercancel", () => { if (sets[0]) release(sets[0], k); });
-      b.addEventListener("lostpointercapture", () => { if (sets[0]) release(sets[0], k); });
-      b.addEventListener("pointerleave", () => { if (sets[0]) release(sets[0], k); });
-      wrap.appendChild(b);
-    }
-  }
 
   // ---------- 初期化 ----------
   // 数値入力は blur 時に change が出るため、入力中に即反映する。
@@ -866,7 +891,6 @@
   $("kp-loadBtn").addEventListener("click", () => loadSettings(false));
 
   buildSets();
-  buildLanePads();
   loadSettings(true);
   window.addEventListener("resize", sizeLaneCanvases);
 
@@ -876,6 +900,7 @@
     enter() {
       active = true;
       sizeLaneCanvases();
+      requestAnimationFrame(sizeLaneCanvases);
       cancelAnimationFrame(laneRaf);
       laneRaf = requestAnimationFrame(drawLaneFrame);
       $("keyano-panel").classList.remove("hidden");
