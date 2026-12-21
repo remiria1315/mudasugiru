@@ -846,7 +846,7 @@
     liteCb.addEventListener("change", () => setLiteForced(liteCb.checked));
     liteL.appendChild(liteCb);
     liteL.appendChild(document.createTextNode(" 軽量描画"));
-    liteL.title = "再生中のロール・譜面描画を間引いて音途切れを防ぐ（重い譜面では自動でも有効化）";
+    liteL.title = "再生中のロール・譜面描画を間引いて音途切れを防ぐ（既定は滑らか描画、重いときだけ自動で間引き）";
     row.appendChild(liteL);
     box.appendChild(row);
     const listEl = document.createElement("div");
@@ -1537,7 +1537,12 @@
     auto.checked = st.score.auto;
     ta.value = st.score.text;
     st.score.el = { box, ta, view, msg, bpm, auto, wrap, canvas: scoreCanvas, spacer, editBtn, editorBar };
-    view.addEventListener("scroll", () => queueDrawScore(st), { passive: true });
+    view.addEventListener("scroll", () => {
+      // 手動スクロール時は小数スクロールの上書きを捨てる（再生/アニメ中は維持）
+      if (!playback && Math.abs(scoreDispStep(st) - (st.score.cursor || 0)) < 0.001)
+        st.score._renderScroll = null;
+      queueDrawScore(st);
+    }, { passive: true });
     view.addEventListener("click", e => onEditorClick(st, e));
     view.addEventListener("contextmenu", e => onEditorClick(st, e));
     view.addEventListener("keydown", e => onEditorKey(st, e));
@@ -1609,6 +1614,27 @@
   }
   // 旧名（テスト互換）: 尾のサイズ調整はcanvas再描画に置き換わった
   function sizeLongTails(st) { sizeScoreCanvas(st); }
+  // 表示用ステップ（小数）。自動再生中は音声クロックから直接取り、
+  // 追従中はカーソルへイージングする。バーとスクロールはこれで連続移動する。
+  function scoreDispStep(st) {
+    return typeof st.score._dispStep === "number" ? st.score._dispStep : (st.score.cursor || 0);
+  }
+  function playbackFracStep() {
+    if (!playback || !ctx) return null;
+    return Math.max(0, (ctx.currentTime - playback.t0) / playback.dur);
+  }
+  // 小数ステップ -> 譜面の行位置（区切り行を跨ぐ分も補間する）
+  function scoreLinePos(st, disp) {
+    const steps = parsedOf(st).steps;
+    const lineOf = st.score._lineOfStep || [];
+    if (!steps.length || !lineOf.length) return 0;
+    const c = Math.max(0, disp);
+    const i = Math.min(Math.floor(c), steps.length - 1);
+    const frac = Math.min(1, c - i);
+    const lineA = lineOf[i] !== undefined ? lineOf[i] : i;
+    const lineB = lineOf[i + 1] !== undefined ? lineOf[i + 1] : lineA + 1;
+    return lineA + (lineB - lineA) * frac;
+  }
   function queueDrawScore(st) {
     if (st.score._drawQueued) return;
     st.score._drawQueued = true;
@@ -1631,7 +1657,8 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     const lines = st.score._lines || [];
-    const scrollTop = view.scrollTop;
+    // アニメ中は小数スクロールで描く（実scrollTopは整数に丸められるため）
+    const scrollTop = typeof st.score._renderScroll === "number" ? st.score._renderScroll : view.scrollTop;
     const geom = scoreGeom(st);
     if (!lines.length) {
       st.score._drawnRows = 0;
@@ -1728,13 +1755,14 @@
       g.fill();
       g.globalAlpha = 1;
     });
-    // 現在位置バー（延長ノーツの行は拍数ぶん伸びる）
-    const cur = st.score.cursor;
+    // 現在位置バー。小数ステップで連続移動する（ステップ単位で跳ばない）。
+    // 延長ノーツの行は拍数ぶん伸びる。上端がプレイヘッド。
     const steps = parsedOf(st).steps;
-    const curLine = st.score._lineOfStep ? st.score._lineOfStep[cur] : undefined;
-    if (cur < steps.length && curLine !== undefined) {
+    const disp = scoreDispStep(st);
+    if (disp < steps.length) {
+      const cur = Math.min(Math.floor(Math.max(0, disp)), steps.length - 1);
       const dur = (steps[cur] && steps[cur].dur) || 1;
-      const y = lineY(curLine);
+      const y = scoreLinePos(st, disp) * SCORE_ROW_H - scrollTop + SCORE_PAD;
       const bh = dur * SCORE_ROW_H;
       if (y + bh > 0 && y < h) {
         g.fillStyle = "rgba(55,138,221,.22)";
@@ -1744,6 +1772,8 @@
         g.strokeStyle = "rgba(55,138,221,.65)";
         g.lineWidth = 1.5;
         g.stroke();
+        g.fillStyle = "rgba(55,138,221,.9)";
+        g.fillRect(2, y, w - 4, 2);
       }
     }
   }
@@ -2043,35 +2073,36 @@
     }
   }
 
-  // 現在行へオートスクロールしてcanvasを描き直す。行高固定なので
-  // 位置計算は割り算だけ（強制レイアウトなし）。
+  // カーソル更新。バーとスクロールの移動はrAF側（animateScores）が
+  // 小数ステップで連続補間するので、ここでは跳ばせない。
+  // 大きく跳ぶとき（読み込み・先頭戻し）だけ即座に合わせる。
   function highlightStep(st, i) {
     const el = st.score.el;
     if (!el) return;
     st.score.cursor = i;
     const line = st.score._lineOfStep ? st.score._lineOfStep[i] : undefined;
     if (line === undefined) { drawScore(st); return; }
-    if (st.score.auto && !st.score.editing) { // 編集中はクリック位置から飛ばない。lite2でも1Hzハイライト時にスクロールする
-      const viewH = el.view.clientHeight || st.score._viewH || 300;
-      const maxTop = Math.max(0, (st.score._lines ? st.score._lines.length : 0) * SCORE_ROW_H - viewH);
-      const top = Math.min(maxTop, Math.max(0, line * SCORE_ROW_H - (viewH - SCORE_ROW_H) / 2));
-      const now = performance.now();
-      const fast = st.score.playing || (st.score._lastHighlight && now - st.score._lastHighlight < 250);
-      st.score._lastHighlight = now;
-      if (Math.abs(el.view.scrollTop - top) > 1) {
-        if (fast) el.view.scrollTop = top;
-        else el.view.scrollTo({ top, behavior: "smooth" });
+    if (st.score.playing) return; // 自動再生中は音声クロック補間に任せる
+    if (st.score.editing) { st.score._dispStep = i; drawScore(st); return; }
+    if (Math.abs(scoreDispStep(st) - i) > 8) {
+      st.score._dispStep = i;
+      st.score._renderScroll = null;
+      if (st.score.auto && !st.score.editing) {
+        const viewH = el.view.clientHeight || st.score._viewH || 300;
+        const maxTop = Math.max(0, (st.score._lines ? st.score._lines.length : 0) * SCORE_ROW_H - viewH);
+        el.view.scrollTop = Math.min(maxTop, Math.max(0, line * SCORE_ROW_H - (viewH - SCORE_ROW_H) / 2));
       }
+      drawScore(st);
     }
-    drawScore(st);
+    // 通常の1行進行はrAFがイージングして描く
   }
 
   // ---------- 軽量描画（再生中の描画間引き） ----------
-  // バックグラウンドでは途切れない＝前景の描画（多セットのロールcanvas＋
-  // 譜面スクロール）がボトルネック。再生中は描画を段階的に間引く:
-  //   level1: ロール15fps・譜面ハイライト5Hz・進捗1Hz
-  //   level2: ロール4fps・譜面ハイライト1Hz（スクロールなし）・ロールブロック生成停止
-  // 譜面規模で初期レベルを決め、フレーム時間が長ければ自動で上げる。
+  // 既定は滑らか（level0: 譜面もロールも毎フレーム補間描画）。
+  // フレーム時間が実際に長くなったときだけ段階的に間引き、回復したら戻す:
+  //   level1: ロール30fps・譜面描画30Hz
+  //   level2: ロール10fps・譜面描画10Hz・ロールブロック生成停止
+  // 手動チェックONは最初からlevel2。譜面規模だけでは間引かない。
   let liteForced = false;
   try { liteForced = localStorage.getItem("kpLiteRender") === "1"; } catch (e) {}
   let liteLevel = 0; // 再生中のみ有効。停止で0に戻る（手動ONは次回再生で再適用）
@@ -2081,29 +2112,36 @@
     if (on && playback) liteLevel = Math.max(liteLevel, 2);
   }
   function initialLiteLevel(targets, bpm) {
-    if (liteForced) return 2;
-    const total = targets.reduce((a, t) => a + t.parsed.steps.length, 0);
-    // level2（スクロール間引き最大）は手動ONのときだけ。自動ではlevel1まで
-    if (targets.length >= 5 || total >= 8000 || bpm >= 360) return 1;
-    return 0;
+    // 規模が大きくても最初は滑らかに。重ければnoteFrameTimeが劣化させる
+    return liteForced ? 2 : 0;
   }
-  // フレーム時間の移動平均。重ければ再生中に自動劣化する
-  let frameDtEma = 16, frameSlowCount = 0, lastFramePerf = 0;
+  // フレーム時間の移動平均。実際に重いときだけ自動劣化し、軽くなったら戻す
+  let frameDtEma = 16, frameSlowCount = 0, frameGoodCount = 0, lastFramePerf = 0;
   function noteFrameTime(nowMs) {
     if (lastFramePerf) {
       const dt = nowMs - lastFramePerf;
       if (dt > 0 && dt < 250) frameDtEma = frameDtEma * 0.9 + dt * 0.1;
     }
     lastFramePerf = nowMs;
-    if (!playback || liteLevel >= (liteForced ? 2 : 1)) { frameSlowCount = 0; return; }
+    if (!playback) { frameSlowCount = 0; frameGoodCount = 0; return; }
+    const floor = liteForced ? 2 : 0;
     if (frameDtEma > 26) {
-      if (++frameSlowCount >= 30) {
+      frameGoodCount = 0;
+      if (liteLevel < 2 && ++frameSlowCount >= 30) {
         liteLevel++;
         frameSlowCount = 0;
-        frameDtEma = 16;
+        frameDtEma = 20; // すぐ回復判定に入らないよう少し残す
         flash("重いので軽量描画を強めました（level " + liteLevel + "）");
       }
-    } else frameSlowCount = 0;
+    } else if (frameDtEma < 19) {
+      frameSlowCount = 0;
+      // 約4秒ぶん軽いフレームが続いたら1段戻す（振動防止に長め）
+      if (liteLevel > floor && ++frameGoodCount >= 240) {
+        liteLevel--;
+        frameGoodCount = 0;
+        flash("軽量描画を戻しました（level " + liteLevel + "）");
+      }
+    } else { frameSlowCount = 0; frameGoodCount = 0; }
   }
 
 
@@ -2240,7 +2278,7 @@
       const cur = Math.min(uiStep, steps.length - 1);
       // 軽量描画中は表示更新を間引く（音の予約は上のwhileで毎回やる）。
       // uiStepは進めないので、次に描くとき現在位置へ一気に追いつく。
-      const uiInterval = liteLevel >= 2 ? 1000 : liteLevel === 1 ? 200 : 0;
+      const uiInterval = liteLevel >= 2 ? 250 : liteLevel === 1 ? 100 : 0;
       const uiDue = !uiInterval || nowPerf * 1000 - (t.lastUiMs || 0) >= uiInterval;
       if (uiStep >= 0 && cur !== t.uiStep && uiDue) {
         t.lastUiMs = nowPerf * 1000;
@@ -2275,6 +2313,8 @@
       done.forEach(t => {
         t.st.score.nodes = [];
         t.st.score.playing = false;
+        t.st._playBits = null;
+        t.st.score._renderScroll = null;
         if (t.st.score.el) t.st.score.el.msg.textContent = "再生終了";
       });
     }
@@ -2289,6 +2329,9 @@
 
   function stopScoreSet(st, msg) {
     st.score.playing = false;
+    st._playBits = null;
+    st.score._dispStep = st.score.cursor || 0;
+    st.score._renderScroll = null;
     if (playback) {
       playback.targets.forEach(t => { if (t.st === st && t.worker) { try { t.worker.terminate(); } catch (e) {} t.worker = null; } });
       playback.targets = playback.targets.filter(t => t.st !== st);
@@ -2336,6 +2379,12 @@
       return { st: p.st, parsed: p.parsed, next: 0, uiStep: -1, msgStep: -1 };
     });
     sharedCursor = 0;
+    pbTargets.forEach(t => {
+      t.st.score._dispStep = 0;
+      t.st.score._renderScroll = null;
+      t.st._playBits = null;
+      if (t.st.score.auto && t.st.score.el) t.st.score.el.view.scrollTop = 0;
+    });
     liteLevel = initialLiteLevel(pbTargets, bpm);
     if (liteLevel) flash("軽量描画で再生します（level " + liteLevel + "）");
     playback = { t0: ctx.currentTime + 0.05, dur, endBeat, timer: null, targets: pbTargets };
@@ -2525,7 +2574,10 @@
     const ww = w / KB_WHITE;
     const kH = h - 14;
     const bw = ww * 0.62;
-    const playing = new Set(st ? heldSemis(st).map(semi => KB_BASE + semi) : []);
+    const playSemis = st && st._playBits
+      ? semisFor(st, st._playBits[0] * 1 + st._playBits[1] * 2 + st._playBits[2] * 4, !!st._playBits[3])
+      : (st ? heldSemis(st) : []);
+    const playing = new Set(playSemis.map(semi => KB_BASE + semi));
     // 和音のベース等は鍵盤範囲より下に出るので、和音モードではピッチクラスでも光らせる
     const playingPc = st && st.chord ? new Set([...playing].map(m => ((m % 12) + 12) % 12)) : null;
     const isOn = midi => playing.has(midi) || (playingPc !== null && playingPc.has(((midi % 12) + 12) % 12));
@@ -2592,6 +2644,83 @@
     g.restore();
   }
 
+  // ---------- 譜面アニメーション（rAFで毎フレーム補間） ----------
+  // 自動再生中: 小数ステップを音声クロックから取り、バーとスクロールを
+  // 連続移動させる。追従中: カーソルへ指数イージングで寄せる。
+  // 譜面canvasは可視行だけなので毎フレーム描いても安い。lite時のみ間引く。
+  let lastScoreAnimMs = 0, lastAnimMs = 0;
+  function animateScores(nowMs) {
+    const dt = Math.min(0.1, Math.max(0, (nowMs - (lastAnimMs || nowMs)) / 1000));
+    lastAnimMs = nowMs;
+    const scoreInterval = playback ? (liteLevel >= 2 ? 100 : liteLevel === 1 ? 33 : 0) : 0;
+    const scoreDue = !scoreInterval || nowMs - lastScoreAnimMs >= scoreInterval;
+    if (scoreDue) lastScoreAnimMs = nowMs;
+    const frac = playbackFracStep();
+    sets.forEach(st => {
+      const el = st.score.el;
+      if (!el) return;
+      let animating = false;
+      if (playback && st.score.playing && frac !== null) {
+        st.score._dispStep = frac;
+        const steps = parsedOf(st).steps;
+        const cur = Math.min(Math.floor(frac), Math.max(0, steps.length - 1));
+        st.score.cursor = cur;
+        const bits = steps[cur] ? steps[cur].bits : null;
+        const sig = bits ? bits.join("") : "";
+        if (st._playBitsSig !== sig) {
+          st._playBitsSig = sig;
+          st._playBits = bits;
+          // パッドも再生位置に合わせて光らせる（変化時だけDOM更新）
+          if (st.lane && st.lane.pads && st.lane.pads.children) {
+            for (let k = 0; k < 4; k++) {
+              const pad = st.lane.pads.children[k];
+              if (pad && pad.style) pad.style.filter = bits && bits[k] ? "brightness(1.45) saturate(1.2)" : "";
+            }
+          }
+        }
+        animating = frac < steps.length;
+      } else {
+        if (st._playBits) {
+          st._playBits = null;
+          st._playBitsSig = "";
+          if (st.lane && st.lane.pads && st.lane.pads.children)
+            for (let k = 0; k < 4; k++) {
+              const pad = st.lane.pads.children[k];
+              if (pad && pad.style) pad.style.filter = "";
+            }
+        }
+        const target = st.score.cursor || 0;
+        const disp = scoreDispStep(st);
+        const diff = target - disp;
+        if (Math.abs(diff) > 0.001) {
+          // 指数イージング（フレームレート非依存）。速い進行にも追いつく
+          st.score._dispStep = disp + diff * (1 - Math.exp(-dt * 12));
+          if (Math.abs(target - st.score._dispStep) <= 0.001) st.score._dispStep = target;
+          animating = true;
+        }
+      }
+      if (!animating) {
+        if (st.score._renderScroll !== null && st.score._renderScroll !== undefined) {
+          st.score._renderScroll = null;
+          drawScore(st);
+        }
+        return;
+      }
+      if (st.score.auto && !st.score.editing) {
+        const viewH = el.view.clientHeight || st.score._viewH || 300;
+        const maxTop = Math.max(0, (st.score._lines ? st.score._lines.length : 0) * SCORE_ROW_H - viewH);
+        const top = Math.min(maxTop, Math.max(0,
+          scoreLinePos(st, scoreDispStep(st)) * SCORE_ROW_H - (viewH - SCORE_ROW_H) / 2));
+        st.score._renderScroll = top;
+        if (Math.abs(el.view.scrollTop - top) > 0.5) el.view.scrollTop = top;
+      }
+      if (scoreDue) {
+        st.score._animDraws = (st.score._animDraws || 0) + 1;
+        drawScore(st);
+      }
+    });
+  }
+
   let lastRollMs = 0;
   let fpsCount = 0, fpsLastMs = 0;
   function drawLaneFrame() {
@@ -2613,16 +2742,18 @@
       fpsLastMs = nowMs;
     }
     const now = nowMs / 1000;
+    animateScores(nowMs);
     if (!sharedCanvas || laneRects.length !== sets.length) sizeLaneCanvases();
-    // 軽量描画中はロール再描画を間引く
-    const rollInterval = playback ? (liteLevel >= 2 ? 250 : liteLevel === 1 ? 66 : 0) : 0;
+    // 軽量描画中はロール再描画を間引く（既定は毎フレーム）
+    const rollInterval = playback ? (liteLevel >= 2 ? 100 : liteLevel === 1 ? 33 : 0) : 0;
     const rollDue = !rollInterval || nowMs - lastRollMs >= rollInterval;
     if (rollDue) lastRollMs = nowMs;
     sets.forEach((st, i) => {
       const rects = laneRects[i];
       if (!rects) return;
       // 鍵盤は押下状態が変わったときだけ描き直す（自動再生中は静止画）
-      const kbSig = st.held.join("") + "|" + st.scale + "|" + st.transpose + "|" + (st.chord ? 1 : 0);
+      const kbSig = st.held.join("") + "|" + st.scale + "|" + st.transpose + "|" + (st.chord ? 1 : 0)
+        + "|" + (st._playBits ? st._playBits.join("") : "");
       if (st._kbSig !== kbSig && rects.kb.w) {
         st._kbSig = kbSig;
         drawLaneKeyboard(st, rects.kb);
@@ -3487,6 +3618,7 @@
       liveVoiceCount: () => liveVoices.size,
       releaseHeldKeys, releaseAll,
       sizeLongTails, drawScore, scoreGeom, scoreHitTest, SCORE_ROW_H, highlightStep, renderScoreView, playAllScores, stopAllScores, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
+      animateScores, playbackFracStep, scoreLinePos, scoreDispStep, noteFrameTime, getPlayback: () => playback,
       getSets: () => sets, getSharedCanvas: () => sharedCanvas, getLaneRects: () => laneRects, sizeLaneCanvases, drawLaneFrame, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
   };
 })();
