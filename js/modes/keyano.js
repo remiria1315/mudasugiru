@@ -139,6 +139,245 @@
   }
   function heldSemis(st) { return semisFor(st, bitsIdx(st), st.held[3]); }
 
+  // ---------- MIDI出力（loopMIDI等の仮想ポートへ橋渡し） ----------
+  // 4キー演奏（手弾き＋自動再生）を Web MIDI API で選択した出力デバイスへ送る。
+  // loopMIDI のポートを選べば、DAW側ではそのポートがMIDI入力として見える。
+  const MIDI_OUT_KEY = "fourKeyPianoMidiOut";
+  const midiOut = { access: null, output: null, enabled: false, velocity: 100,
+    channels: [], deviceName: "", ui: null, ledger: new Map() };
+  try {
+    const saved = JSON.parse(localStorage.getItem(MIDI_OUT_KEY) || "null");
+    if (saved) {
+      midiOut.velocity = Math.min(127, Math.max(1, Number(saved.velocity) || 100));
+      midiOut.channels = Array.isArray(saved.channels) ? saved.channels : [];
+      midiOut.deviceName = String(saved.deviceName || "");
+      midiOut.enabled = !!saved.enabled;
+    }
+  } catch (e) {}
+  function midiChannelOf(i) {
+    const c = Number(midiOut.channels[i]);
+    return (c >= 1 && c <= 16) ? c : (i % 16) + 1;
+  }
+  function saveMidiOut() {
+    try { localStorage.setItem(MIDI_OUT_KEY, JSON.stringify({
+      velocity: midiOut.velocity, channels: midiOut.channels,
+      deviceName: midiOut.deviceName, enabled: midiOut.enabled })); } catch (e) {}
+  }
+  function midiStatus(msg) { if (midiOut.ui) midiOut.ui.status.textContent = msg; }
+  function midiSend(bytes, ts) {
+    if (!midiOut.enabled || !midiOut.output) return false;
+    try { midiOut.output.send(bytes, ts); return true; } catch (e) { return false; }
+  }
+  // 台帳で重複を数え、同じ音が重なっても最後の1つが終わるまで切らない
+  function midiNoteOn(ch, note, ts) {
+    note = Math.min(127, Math.max(0, Math.round(note)));
+    const key = ch + ":" + note;
+    midiOut.ledger.set(key, (midiOut.ledger.get(key) || 0) + 1);
+    midiSend([0x90 | (ch - 1), note, midiOut.velocity], ts);
+  }
+  function midiNoteOff(ch, note, ts) {
+    note = Math.min(127, Math.max(0, Math.round(note)));
+    const key = ch + ":" + note;
+    const n = (midiOut.ledger.get(key) || 0) - 1;
+    if (n > 0) { midiOut.ledger.set(key, n); return; }
+    midiOut.ledger.delete(key);
+    midiSend([0x80 | (ch - 1), note, 0], ts);
+  }
+  // 手弾き: セットの現在の音集合へ差分だけ送る（押し替えで余分な on/off を出さない）
+  function midiSyncSet(st, semis) {
+    const i = sets.indexOf(st);
+    if (i < 0) return;
+    const ch = midiChannelOf(i);
+    const target = new Set((semis || []).map(semi => Math.min(127, Math.max(0, 60 + Math.round(semi)))));
+    const cur = st._midiNotes || new Set();
+    cur.forEach(note => { if (!target.has(note)) midiNoteOff(ch, note); });
+    target.forEach(note => { if (!cur.has(note)) midiNoteOn(ch, note); });
+    st._midiNotes = target;
+    if (st._midiSustainTimer) { clearTimeout(st._midiSustainTimer); st._midiSustainTimer = null; }
+  }
+  function midiPanic() {
+    if (midiOut.output && midiOut.output.clear) { try { midiOut.output.clear(); } catch (e) {} }
+    const chans = new Set(sets.map((st, i) => midiChannelOf(i)));
+    midiOut.ledger.forEach((n, key) => chans.add(Number(key.split(":")[0])));
+    chans.forEach(ch => {
+      for (let note = 0; note < 128; note++) midiSend([0x80 | (ch - 1), note, 0]);
+      midiSend([0xB0 | (ch - 1), 123, 0]); // All Notes Off
+      midiSend([0xB0 | (ch - 1), 120, 0]); // All Sound Off
+    });
+    midiOut.ledger.clear();
+    sets.forEach(st => { st._midiNotes = new Set(); });
+  }
+  // 自動再生: 音声クロック時刻を performance 時刻へ変換して先行送信する
+  function midiSchedule(st, semis, s0, noteDur) {
+    if (!midiOut.enabled || !midiOut.output || !ctx) return;
+    const i = sets.indexOf(st);
+    const ch = midiChannelOf(i < 0 ? 0 : i);
+    const ts = performance.now() + Math.max(0, (s0 - ctx.currentTime) * 1000);
+    semis.forEach(semi => {
+      const note = 60 + Math.round(semi);
+      midiNoteOn(ch, note, ts);
+      midiNoteOff(ch, note, ts + Math.max(30, noteDur * 1000));
+    });
+  }
+  function refreshMidiDevices() {
+    const ui = midiOut.ui;
+    const outs = midiOut.access ? [...midiOut.access.outputs.values()] : [];
+    if (!ui) { // UI未構築でも出力先だけ決める
+      midiOut.output = outs.find(o => o.name === midiOut.deviceName) ||
+        outs.find(o => /loopmidi/i.test(o.name || "")) || outs[0] || null;
+      return;
+    }
+    ui.deviceSel.innerHTML = "";
+    if (!outs.length) {
+      const o = document.createElement("option");
+      o.value = ""; o.textContent = "（出力デバイスなし）";
+      ui.deviceSel.appendChild(o);
+      midiOut.output = null;
+      return;
+    }
+    outs.forEach(o => {
+      const opt = document.createElement("option");
+      opt.value = o.id;
+      opt.textContent = o.name || o.id;
+      ui.deviceSel.appendChild(opt);
+    });
+    const pick = outs.find(o => o.name === midiOut.deviceName) ||
+      outs.find(o => /loopmidi/i.test(o.name || "")) || outs[0];
+    ui.deviceSel.value = pick.id;
+    midiOut.output = pick;
+    midiOut.deviceName = pick.name || "";
+  }
+  async function connectMidiOut() {
+    if (!navigator.requestMIDIAccess) {
+      midiStatus("Web MIDI非対応ブラウザです（Chrome / Edgeで開いてください）");
+      return false;
+    }
+    try {
+      midiOut.access = await navigator.requestMIDIAccess({ sysex: false });
+    } catch (e) {
+      midiStatus("MIDIアクセスが許可されませんでした");
+      return false;
+    }
+    midiOut.access.onstatechange = () => {
+      refreshMidiDevices();
+      midiStatus(midiOut.output ? "接続中: " + (midiOut.output.name || "") : "出力デバイスがありません");
+    };
+    refreshMidiDevices();
+    midiStatus(midiOut.output
+      ? "接続中: " + (midiOut.output.name || "") + "（DAW側でこのポートを入力に選んでください）"
+      : "出力デバイスがありません（loopMIDIでポートを作ってから再接続）");
+    return !!midiOut.output;
+  }
+  function renderMidiChannels() {
+    const ui = midiOut.ui;
+    if (!ui) return;
+    ui.chanRow.innerHTML = "";
+    sets.forEach((st, i) => {
+      const l = document.createElement("label");
+      l.textContent = "セット" + (i + 1) + " ch ";
+      const sel = document.createElement("select");
+      for (let c = 1; c <= 16; c++) {
+        const o = document.createElement("option");
+        o.value = c; o.textContent = c;
+        sel.appendChild(o);
+      }
+      sel.value = midiChannelOf(i);
+      sel.addEventListener("change", () => {
+        midiPanic(); // 旧チャンネルの音が残らないように
+        midiOut.channels[i] = Number(sel.value);
+        saveMidiOut();
+      });
+      l.appendChild(sel);
+      ui.chanRow.appendChild(l);
+    });
+  }
+  function buildMidiOutUi() {
+    const anchor = $("kp-sets");
+    if (!anchor || !anchor.parentNode || midiOut.ui) return;
+    const box = document.createElement("div");
+    box.className = "kp-midiout kp-sub";
+    box.style.cssText = "display:flex;flex-direction:column;gap:6px;align-items:center;font-size:13px;width:100%;max-width:720px;";
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;";
+    const label = document.createElement("span");
+    label.textContent = "MIDI出力";
+    label.className = "kp-ink";
+    label.style.cssText = "font-weight:500;";
+    label.title = "loopMIDI等の仮想ポートへ演奏を送ります。DAW側ではそのポートがMIDI入力になります";
+    const enableL = document.createElement("label");
+    const enableCb = document.createElement("input");
+    enableCb.type = "checkbox";
+    enableCb.checked = midiOut.enabled;
+    enableL.appendChild(enableCb);
+    enableL.appendChild(document.createTextNode(" 有効"));
+    const deviceSel = document.createElement("select");
+    deviceSel.style.cssText = "max-width:220px;";
+    const connectBtn = document.createElement("button");
+    connectBtn.type = "button";
+    connectBtn.textContent = "接続 / 更新";
+    const velL = document.createElement("label");
+    const velSlider = document.createElement("input");
+    velSlider.type = "range"; velSlider.min = 1; velSlider.max = 127; velSlider.step = 1;
+    velSlider.value = midiOut.velocity;
+    velSlider.style.cssText = "width:110px;";
+    const velText = document.createElement("span");
+    velText.textContent = "ベロシティ " + midiOut.velocity;
+    velL.appendChild(velText);
+    velL.appendChild(velSlider);
+    const panicBtn = document.createElement("button");
+    panicBtn.type = "button";
+    panicBtn.textContent = "全音停止";
+    panicBtn.title = "All Notes Off を送って鳴りっぱなしを止めます";
+    const status = document.createElement("span");
+    status.className = "kp-ink";
+    status.style.cssText = "font-size:12px;";
+    status.textContent = navigator.requestMIDIAccess
+      ? "「接続 / 更新」で出力デバイスを選んでください（loopMIDIのポート推奨）"
+      : "Web MIDI非対応ブラウザです（Chrome / Edgeで開いてください）";
+    const chanRow = document.createElement("div");
+    chanRow.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;";
+    row.appendChild(label);
+    row.appendChild(enableL);
+    row.appendChild(deviceSel);
+    row.appendChild(connectBtn);
+    row.appendChild(velL);
+    row.appendChild(panicBtn);
+    box.appendChild(row);
+    box.appendChild(chanRow);
+    box.appendChild(status);
+    anchor.parentNode.insertBefore(box, anchor);
+    midiOut.ui = { box, enableCb, deviceSel, velSlider, velText, status, chanRow };
+    enableCb.addEventListener("change", async () => {
+      midiOut.enabled = enableCb.checked;
+      saveMidiOut();
+      if (midiOut.enabled && !midiOut.access) await connectMidiOut();
+      if (!midiOut.enabled) midiPanic();
+    });
+    connectBtn.addEventListener("click", async () => {
+      midiOut.enabled = true;
+      enableCb.checked = true;
+      saveMidiOut();
+      await connectMidiOut();
+    });
+    deviceSel.addEventListener("change", () => {
+      midiPanic();
+      const outs = midiOut.access ? [...midiOut.access.outputs.values()] : [];
+      midiOut.output = outs.find(o => o.id === deviceSel.value) || null;
+      midiOut.deviceName = midiOut.output ? (midiOut.output.name || "") : "";
+      saveMidiOut();
+      midiStatus(midiOut.output ? "接続中: " + midiOut.deviceName : "出力デバイスがありません");
+    });
+    velSlider.addEventListener("input", () => {
+      midiOut.velocity = Math.min(127, Math.max(1, Number(velSlider.value) || 100));
+      velText.textContent = "ベロシティ " + midiOut.velocity;
+      saveMidiOut();
+    });
+    panicBtn.addEventListener("click", () => midiPanic());
+    renderMidiChannels();
+    if (midiOut.enabled) connectMidiOut();
+  }
+
+
   function flash(msg) {
     const el = $("kp-saveMsg");
     el.textContent = msg;
@@ -1064,6 +1303,7 @@
     syncCursors();
     layoutLaneView();
     sizeScoreViews();
+    renderMidiChannels();
   }
 
   function rebuildKb(st) {
@@ -1272,6 +1512,11 @@
       try { v.o.stop(end + 0.05); } catch (e) {}
     });
     st.sustain = { bits: st.held.slice(), until: end, voices: st.cur.slice() };
+    if (st._midiSustainTimer) clearTimeout(st._midiSustainTimer);
+    st._midiSustainTimer = setTimeout(() => {
+      st._midiSustainTimer = null;
+      if (!st.held.some(Boolean)) midiSyncSet(st, []);
+    }, Math.max(0, (end - ctx.currentTime) * 1000));
   }
 
   function update(st, pressedKey) {
@@ -1287,14 +1532,15 @@
       return;
     }
     stopNote(st);
-    if (!st.held.some(Boolean)) return;
+    if (!st.held.some(Boolean)) { midiSyncSet(st, []); return; }
     // 離鍵で延長ノーツの形に戻っただけなら鳴らし直さない（延長側が鳴っている）
     if (pressedKey === undefined && st.sustain && ctx && ctx.currentTime < st.sustain.until &&
         st.held.every((h, k) => !h || st.sustain.bits[k])) {
       return;
     }
     const semis = heldSemis(st);
-    if (!semis.length) return;
+    if (!semis.length) { midiSyncSet(st, []); return; }
+    midiSyncSet(st, semis);
     ensureCtx();
     const vol = 0.25 / Math.sqrt(semis.length);
     const t = ctx.currentTime;
@@ -1339,6 +1585,7 @@
       if (st.el) st.el.querySelectorAll(".kp-pk").forEach(b => { b.style.transform = ""; });
       show(st);
       if (wasHeld) stopNote(st); // 強制停止ではなく通常リリース（延長中なら鳴り切る）
+      midiSyncSet(st, []);
     });
   }
 
@@ -1353,6 +1600,7 @@
     });
     // 台帳に残っている音（追跡から外れた延長・自動再生含む）も全部止める
     if (ctx) liveVoices.forEach(v => fadeOutVoice(v, ctx.currentTime, true));
+    midiPanic();
   }
 
   function onKeyDown(e) {
@@ -2244,6 +2492,7 @@
   }
   function scheduleSemisVoice(st, semis, s0, noteDur) {
     if (!semis.length) return;
+    midiSchedule(st, semis, s0, noteDur);
     const vol = 0.25 / Math.sqrt(semis.length);
     semis.forEach(semi => {
       const o = ctx.createOscillator(), g = ctx.createGain();
@@ -2415,6 +2664,7 @@
 
   function stopAllScores(master) {
     stopPlayback();
+    midiPanic(); // 先行送信した自動再生MIDIも止める
     sets.forEach(st => stopScoreSet(st, st === master ? "停止しました" : null));
   }
 
@@ -3576,6 +3826,7 @@
   buildVolumeUi();
   buildScoreStore();
   buildMidiUi();
+  buildMidiOutUi();
   buildSets();
   loadSettings(true);
   window.addEventListener("resize", sizeLaneCanvases);
@@ -3619,6 +3870,7 @@
       releaseHeldKeys, releaseAll,
       sizeLongTails, drawScore, scoreGeom, scoreHitTest, SCORE_ROW_H, highlightStep, renderScoreView, playAllScores, stopAllScores, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
       animateScores, playbackFracStep, scoreLinePos, scoreDispStep, noteFrameTime, getPlayback: () => playback,
+      midiOut, midiSyncSet, midiPanic, midiSchedule, connectMidiOut, refreshMidiDevices, midiChannelOf,
       getSets: () => sets, getSharedCanvas: () => sharedCanvas, getLaneRects: () => laneRects, sizeLaneCanvases, drawLaneFrame, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
   };
 })();
