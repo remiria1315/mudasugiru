@@ -31,7 +31,8 @@
   const BIT_WEIGHT = [1, 2, 4];
   const BASE = 261.63;
   const KEYS_PER_SET = 4;
-  const MAX_SETS = 4;
+  const MAX_SETS = 16; // 実用上の安全上限（完全再現で必要な分だけ増やす）
+  const MAX_BPM = 2880; // 0.0625拍クオンタイズ（BPM16倍）でも潰れない上限
   const STORAGE_KEY = "fourKeyPianoSettings";
   const SCORE_STORE_KEY = "fourKeyPianoScores";
   const SCORE_SEEDED_KEY = "fourKeyPianoScoresSeeded"; // 投入済みデフォルト名。消した譜面を復活させないため
@@ -77,7 +78,10 @@
 
   const $ = (id) => document.getElementById(id);
 
-  function defaultMap(s) { return [0,1,2,3].map(k => String(s * KEYS_PER_SET + k + 1)); }
+  const DEFAULT_KEY_POOL = "1234567890-=qwertyuiop[]asdfghjkl;'zxcvbnm,./";
+  function defaultMap(s) {
+    return [0,1,2,3].map(k => DEFAULT_KEY_POOL[s * KEYS_PER_SET + k] || "");
+  }
   function scaleOf(st) { return SCALES[st.scale]; }
   function semisOf(st, idx) {
     const sc = scaleOf(st), len = sc.length;
@@ -165,7 +169,7 @@
       if (Array.isArray(s.map) && s.map.length === KEYS_PER_SET) st.map = s.map.map(String);
       if (typeof s.score === "string") st.score.text = s.score;
       else if (i === 0 && legacyScore !== null) st.score.text = legacyScore;
-      if (s.bpm) st.score.bpm = Math.min(720, Math.max(30, Number(s.bpm) || 120));
+      if (s.bpm) st.score.bpm = Math.min(MAX_BPM, Math.max(30, Number(s.bpm) || 120));
       if (typeof s.auto === "boolean") st.score.auto = s.auto;
       if (typeof s.chord === "boolean") st.chord = s.chord;
       applyToUi(st);
@@ -775,7 +779,7 @@
       if (SCALES[s.scale]) st.scale = s.scale;
       if (typeof s.transpose === "number") st.transpose = Math.min(12, Math.max(-12, s.transpose));
       if (typeof s.score === "string") st.score.text = s.score;
-      if (s.bpm) st.score.bpm = Math.min(720, Math.max(30, Number(s.bpm) || 120));
+      if (s.bpm) st.score.bpm = Math.min(MAX_BPM, Math.max(30, Number(s.bpm) || 120));
       if (typeof s.auto === "boolean") st.score.auto = s.auto;
       if (typeof s.chord === "boolean") st.chord = s.chord;
       // キー割り当て（st.map）は現在の設定を保持する
@@ -1030,7 +1034,7 @@
       box.appendChild(buildScoreBox(st, s));
       // セット数によらず同じ表示形式: レーン表示 + カードをセットごとに並べる
       const unit = document.createElement("div");
-      unit.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:16px;max-width:100%;";
+      unit.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:16px;flex:0 1 340px;min-width:min(300px,100%);max-width:100%;box-sizing:border-box;";
       unit.appendChild(buildLaneView(st));
       unit.appendChild(box);
       wrap.appendChild(unit);
@@ -1234,7 +1238,7 @@
   // キーを早く離しても、スケジュール済みのエンベロープで鳴り切る。
   function sustainCurrent(st, beats) {
     if (!ctx || !st.cur || !(beats > 1)) return;
-    const bpm = Math.min(720, Math.max(30, Number(st.score.bpm) || 120));
+    const bpm = Math.min(MAX_BPM, Math.max(30, Number(st.score.bpm) || 120));
     const t = ctx.currentTime;
     const end = t + beats * 60 / bpm;
     const decayStart = Math.max(t + 0.03, end - Math.min(releaseSec, beats * 60 / bpm * 0.5));
@@ -1433,7 +1437,7 @@
     ctl.className = "kp-sub";
     ctl.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;font-size:13px;";
     const bpm = document.createElement("input");
-    bpm.type = "number"; bpm.min = 30; bpm.max = 720; bpm.style.cssText = "width:64px;";
+    bpm.type = "number"; bpm.min = 30; bpm.max = MAX_BPM; bpm.style.cssText = "width:64px;";
     const bpmL = document.createElement("label");
     bpmL.textContent = "BPM ";
     bpmL.appendChild(bpm);
@@ -1507,7 +1511,7 @@
     editorBtns.clear.addEventListener("click", () => applyEditorLines(st, []));
     ta.addEventListener("input", () => { st.score.text = ta.value; sharedCursor = 0; resetFollowBeat(); renderScoreView(st); syncCursors(); });
     bpm.addEventListener("change", () => {
-      st.score.bpm = Math.min(720, Math.max(30, Number(bpm.value) || 120));
+      st.score.bpm = Math.min(MAX_BPM, Math.max(30, Number(bpm.value) || 120));
       bpm.value = st.score.bpm;
     });
     auto.addEventListener("change", () => { st.score.auto = auto.checked; });
@@ -1812,7 +1816,7 @@
   }
   // 拍判定のテンポは譜面のある先頭（左）セットのBPM
   function beatIntervalMs(targets) {
-    const bpm = Math.min(720, Math.max(30, Number(targets[0].st.score.bpm) || 120));
+    const bpm = Math.min(MAX_BPM, Math.max(30, Number(targets[0].st.score.bpm) || 120));
     return 60000 / bpm;
   }
   function scheduleBeatTick(targets) {
@@ -1971,7 +1975,7 @@
     sets.forEach(st => stopScoreSet(st));
     ensureCtx();
     if (ctx.state === "suspended") ctx.resume();
-    const bpm = Math.min(720, Math.max(30, Number(master.score.bpm) || 120));
+    const bpm = Math.min(MAX_BPM, Math.max(30, Number(master.score.bpm) || 120));
     const t0 = ctx.currentTime + 0.05;
     sharedCursor = 0;
     targets.forEach(p => scheduleScoreSet(p.st, p.parsed, t0, bpm));
@@ -2307,7 +2311,7 @@
       midi.tracks.push(track);
     }
     if (!midi.tracks.length) throw new Error("MIDIトラックがありません");
-    midi.bpm = Math.min(720, Math.max(30, midi.bpm || 120));
+    midi.bpm = Math.min(MAX_BPM, Math.max(30, midi.bpm || 120));
     return midi;
   }
 
@@ -2447,7 +2451,7 @@
       }
     }
 
-    const bpm = Math.min(720, Math.max(30, Math.round(midi.bpm / stepBeats)));
+    const bpm = Math.min(MAX_BPM, Math.max(30, Math.round(midi.bpm / stepBeats)));
     return {
       chordScore: withPhrases(chordRows),
       melodyScore: withPhrases(melodyRows),
@@ -2488,17 +2492,28 @@
     };
   }
 
-  // MIDI -> 完全再現（最大4セット）。Summer変換の一般化:
-  // セット1=コード、2=メロディ（最高音）、3=ハーモニー（内声、1オクターブ下移調）、
-  // 4=ベース/アルペジオ（最低音、1オクターブ下移調）。
-  // スケール外の音が多いときはセット4を専用トラックにして、移調をずらして拾う。
-  // stepBeats 0.5ならBPM2倍、0.25ならBPM4倍で実時間を保つ。
+  // クオンタイズ自動選択: オンセットの99%以上が乗る一番粗いグリッド。
+  // 乗らなければ 0.0625拍（六十四分）まで細かくする。
+  function autoStepBeats(midi, notes) {
+    const cand = [1, 0.5, 0.25, 0.125, 0.0625];
+    if (!notes || !notes.length) return 0.25;
+    for (const step of cand) {
+      const ticks = Math.max(1, Math.round(midi.division * step));
+      const on = notes.filter(n => n.start % ticks === 0).length;
+      if (on / notes.length >= 0.99) return step;
+    }
+    return 0.0625;
+  }
+
+  // MIDI -> 完全再現（セット数制限なし、実用上限MAX_SETSまで必要分だけ作る）。
+  // セット1=コード、2=メロディ（最高音）、以降はハーモニー/ベース/追加ボイスを
+  // 残りの音が無くなるまで増やす。スケール外の音は移調をずらした専用セットで拾う。
+  // stepBeats は 1/0.5/0.25/0.125/0.0625、0 または "auto" で自動選択。
+  // 細かくした分だけBPMを倍にして実時間を保つ（0.5拍=BPM2倍、0.125拍=BPM8倍）。
   function convertMidiFull(midi, chordIdx, melodyIdx, scaleName, rootPc, stepBeats, useAllTracks) {
     const scale = SCALES[scaleName] || SCALES[SCALE_NAMES[0]];
     const len = scale.length;
-    const stepTicks = Math.max(1, Math.round(midi.division * stepBeats));
     const transpose = rootPc <= 6 ? rootPc : rootPc - 12;
-    // 移調は±12クランプ内（loadScoreEntry）で、ピッチクラスが合うオクターブを選ぶ
     const equivTranspose = want => {
       let best = null;
       for (let t = -12; t <= 12; t++) {
@@ -2507,7 +2522,6 @@
       }
       return best;
     };
-    const lowTranspose = equivTranspose(transpose - 12);
 
     const tag = (notes, src) => notes.map(n => Object.assign({}, n, { src }));
     const melodyNotes = tag((midi.tracks[melodyIdx] || { notes: [] }).notes, "melody");
@@ -2521,40 +2535,34 @@
       });
     }
     const pool = melodyNotes.concat(chordNotes, otherNotes);
+    if (!stepBeats || stepBeats === "auto") stepBeats = autoStepBeats(midi, pool);
+    const stepTicks = Math.max(1, Math.round(midi.division * stepBeats));
     const maxEnd = Math.max(0, ...pool.map(n => n.end));
     const totalSteps = Math.max(1, Math.ceil(maxEnd / stepTicks));
     const stepOf = n => Math.round(n.start / stepTicks);
     const durStepsOf = n => Math.max(1, Math.round((n.end - n.start) / stepTicks));
     const byStep = new Map();
     pool.forEach(n => {
-      const s = stepOf(n);
-      if (s >= totalSteps) return;
-      if (!byStep.has(s)) byStep.set(s, []);
-      byStep.get(s).push(n);
+      const stp = stepOf(n);
+      if (stp >= totalSteps) return;
+      if (!byStep.has(stp)) byStep.set(stp, []);
+      byStep.get(stp).push(n);
     });
+    const stepsAsc = [...byStep.keys()].sort((a, b) => a - b);
+    const scalePcs = new Set(scale.map(v => (v + rootPc) % 12));
 
-    // セット定義: 0=コード 1=メロディ 2=ハーモニー 3=ベース/専用
-    const setDefs = [
-      { role: "コード", chord: true, transpose },
-      { role: "メロディ", chord: false, transpose },
-      { role: "ハーモニー", chord: false, transpose: lowTranspose },
-      { role: "ベース", chord: false, transpose: lowTranspose }
-    ];
-    const rows = setDefs.map(() => new Array(totalSteps).fill("____"));
-    const placed = setDefs.map(() => []); // {step, durSteps, row} 延長継続行用
-    const sounded = new Map(); // step -> {pcs, pitches}
+    const sounded = new Map();
     const addSounded = (step, semisList) => {
       if (!sounded.has(step)) sounded.set(step, { pcs: new Set(), pitches: new Set() });
       const e = sounded.get(step);
-      semisList.forEach(s => { e.pcs.add(((s % 12) + 12) % 12); e.pitches.add(60 + s); });
+      semisList.forEach(v => { e.pcs.add(((v % 12) + 12) % 12); e.pitches.add(60 + v); });
     };
     const isCovered = n => {
       const e = sounded.get(stepOf(n));
       return !!(e && e.pcs.has(n.pitch % 12));
     };
+    const uncovered = () => pool.filter(n => stepOf(n) < totalSteps && !isCovered(n));
 
-    // 音高 -> メロディ形（ビット+緑）。スケール内ピッチクラスなら
-    // オクターブ折り畳みで必ず置ける。スケール外はnull。
     const degreeSemis = idx => {
       const j = idx - 1;
       return scale[((j % len) + len) % len] + 12 * Math.floor(j / len);
@@ -2571,76 +2579,110 @@
       }
       return null;
     }
-    function placeSingle(setIdx, note) {
+
+    const defs = [];
+    function newDef(role, chord, setTranspose, offset) {
+      const def = {
+        role, chord, transpose: setTranspose, offset: offset || 0,
+        rows: new Array(totalSteps).fill("____"), placed: []
+      };
+      defs.push(def);
+      return def;
+    }
+    function placeSingle(def, note) {
       const step = stepOf(note);
-      if (step >= totalSteps || rows[setIdx][step] !== "____") return false;
-      const shape = shapeForPitch(note.pitch, setDefs[setIdx].transpose);
+      if (step >= totalSteps || def.rows[step] !== "____") return false;
+      const shape = shapeForPitch(note.pitch, def.transpose);
       if (!shape) return false;
       const dur = durStepsOf(note);
       const row = shapeRow(shape.bits, shape.green, Math.min(9, dur));
-      rows[setIdx][step] = row;
-      placed[setIdx].push({ step, durSteps: dur, row });
+      def.rows[step] = row;
+      def.placed.push({ step, durSteps: dur, row, note });
       addSounded(step, semisFor(
-        { scale: scaleName, transpose: setDefs[setIdx].transpose, chord: false },
+        { scale: scaleName, transpose: def.transpose, chord: false },
         shape.bits, shape.green));
       return true;
     }
-    const stepsAsc = [...byStep.keys()].sort((a, b) => a - b);
 
-    // --- メロディ: ステップごとに最高音（置けるものの中で） ---
+    // --- メロディ: ステップごとに最高音 ---
+    const melodyDef = newDef("メロディ", false, transpose, 0);
     stepsAsc.forEach(step => {
       const cands = byStep.get(step).filter(n => n.src === "melody")
         .sort((a, b) => b.pitch - a.pitch);
-      for (const n of cands) { if (!isCovered(n) && placeSingle(1, n)) break; }
+      for (const n of cands) { if (!isCovered(n) && placeSingle(melodyDef, n)) break; }
     });
 
-    // --- 範囲外（スケール外）ノーツが多い場合はセット4を専用トラックに ---
-    const scalePcs = new Set(scale.map(s => (s + rootPc) % 12));
-    const remaining = pool.filter(n => stepOf(n) < totalSteps && !isCovered(n));
-    const outScale = remaining.filter(n => !scalePcs.has(n.pitch % 12));
-    let dedicated = null;
-    if (outScale.length >= Math.max(8, remaining.length * 0.05)) {
+    // --- 追加ボイス: 残りが無くなるまでセットを増やす ---
+    let extraCount = 0;
+    function addVoiceSet() {
+      const rest = uncovered();
+      if (!rest.length) return false;
       let best = null;
       for (let d = -6; d <= 6; d++) {
-        if (!d) continue;
-        const pcs = new Set(scale.map(s => (s + rootPc + d) % 12));
-        const hit = outScale.filter(n => pcs.has(n.pitch % 12)).length;
-        if (!best || hit > best.hit) best = { d, hit };
+        const pcs = new Set(scale.map(v => (v + rootPc + d) % 12));
+        const stepsHit = new Set();
+        let notesHit = 0;
+        rest.forEach(n => {
+          if (pcs.has(n.pitch % 12)) { stepsHit.add(stepOf(n)); notesHit++; }
+        });
+        const score = stepsHit.size * 1000 + notesHit - Math.abs(d);
+        if (!best || score > best.score) best = { d, score, steps: stepsHit.size };
       }
-      if (best && best.hit >= outScale.length * 0.5) {
-        setDefs[3].role = "範囲外専用";
-        setDefs[3].transpose = equivTranspose(transpose - 12 + best.d);
-        dedicated = { offset: best.d, transpose: setDefs[3].transpose, notes: best.hit };
+      if (!best || !best.steps) return false;
+      const d = best.d;
+      const role = d !== 0 ? "範囲外専用" + (extraCount + 1)
+        : extraCount === 0 ? "ハーモニー"
+        : extraCount === 1 ? "ベース"
+        : "追加ボイス" + (extraCount + 1);
+      const pcs = new Set(scale.map(v => (v + rootPc + d) % 12));
+      const chosen = [];
+      stepsAsc.forEach(step => {
+        let cands = byStep.get(step).filter(n => !isCovered(n) && pcs.has(n.pitch % 12));
+        if (!cands.length) return;
+        if (d !== 0) {
+          const out = cands.filter(n => !scalePcs.has(n.pitch % 12));
+          if (out.length) cands = out;
+        }
+        cands.sort((a, b) => extraCount === 1 ? a.pitch - b.pitch : b.pitch - a.pitch);
+        chosen.push(cands[0]);
+      });
+      if (!chosen.length) return false;
+      const want = (extraCount < 2 ? transpose - 12 : transpose) + d;
+      let bestT = equivTranspose(want), bestExact = -1;
+      for (let t = -12; t <= 12; t++) {
+        if (((t - want) % 12 + 12) % 12 !== 0) continue;
+        let exact = 0;
+        chosen.forEach(n => {
+          const shape = shapeForPitch(n.pitch, t);
+          if (!shape) return;
+          const semis = semisFor({ scale: scaleName, transpose: t, chord: false },
+            shape.bits, shape.green);
+          if (semis.some(v => 60 + v === n.pitch)) exact++;
+        });
+        if (exact > bestExact) { bestExact = exact; bestT = t; }
       }
+      const def = newDef(role, false, bestT, d);
+      let placedCount = 0;
+      chosen.forEach(n => { if (placeSingle(def, n)) placedCount++; });
+      extraCount++;
+      return placedCount > 0;
+    }
+    // ハーモニー/ベースまで拾ったら一度コードに回し、残りは追加ボイスで拾い切る
+    while (uncovered().length && extraCount < 2 && defs.length < MAX_SETS - 1) {
+      if (!addVoiceSet()) break;
     }
 
-    // --- ハーモニー: 残りの最高音（内声） ---
-    stepsAsc.forEach(step => {
-      const cands = byStep.get(step).filter(n => !isCovered(n))
-        .sort((a, b) => b.pitch - a.pitch);
-      for (const n of cands) { if (placeSingle(2, n)) break; }
-    });
-    // --- ベース/専用: 残りの最低音（専用時はスケール外を優先） ---
-    stepsAsc.forEach(step => {
-      let cands = byStep.get(step).filter(n => !isCovered(n))
-        .sort((a, b) => a.pitch - b.pitch);
-      if (dedicated) {
-        const out = cands.filter(n => !scalePcs.has(n.pitch % 12));
-        if (out.length) cands = out;
-      }
-      for (const n of cands) { if (placeSingle(3, n)) break; }
-    });
-
-    // --- コード: 残りのピッチクラスを一番拾える和音形を置く ---
+    // --- コード: 残りのピッチクラスを一番拾える和音形 ---
     const degreePc = idx => ((degreeSemis(idx) % 12) + 12 + rootPc) % 12;
+    const chordDef = newDef("コード", true, transpose, 0);
     stepsAsc.forEach(step => {
       const rest = byStep.get(step).filter(n => !isCovered(n));
-      if (!rest.length || rows[0][step] !== "____") return;
+      if (!rest.length || chordDef.rows[step] !== "____") return;
       const restPcs = new Set(rest.map(n => n.pitch % 12));
       let best = null;
       const consider = (bits, green) => {
         const semis = semisFor({ scale: scaleName, transpose, chord: true }, bits, green);
-        const pcs = semis.map(s => ((s % 12) + 12) % 12);
+        const pcs = semis.map(v => ((v % 12) + 12) % 12);
         const matched = [...restPcs].filter(pc => pcs.includes(pc)).length;
         if (!matched) return;
         const score = matched * 3 - (green ? 0.5 : 0);
@@ -2650,35 +2692,37 @@
         consider(idx, false);
         if (restPcs.has(degreePc(idx + 6))) consider(idx, true);
       }
-      if (len >= 3) consider(0, true); // 緑のみIII7
+      if (len >= 3) consider(0, true);
       if (!best) return;
       const dur = Math.max(...rest.map(durStepsOf));
       const row = shapeRow(best.bits, best.green, Math.min(9, dur));
-      rows[0][step] = row;
-      placed[0].push({ step, durSteps: dur, row });
+      chordDef.rows[step] = row;
+      chordDef.placed.push({ step, durSteps: dur, row });
       addSounded(step, best.semis);
     });
+    while (uncovered().length && defs.length < MAX_SETS) {
+      if (!addVoiceSet()) break;
+    }
 
-    // --- 延長ノーツの継続行（9ステップ超の長音を空き行で押し直す） ---
-    placed.forEach((list, setIdx) => {
-      list.forEach(p => {
+    // --- 延長ノーツの継続行 ---
+    defs.forEach(def => {
+      def.placed.forEach(p => {
         for (let off = 9; off < p.durSteps; off += 9) {
           const step = p.step + off;
-          if (step >= totalSteps || rows[setIdx][step] !== "____") continue;
+          if (step >= totalSteps || def.rows[step] !== "____") continue;
           const remain = Math.min(9, p.durSteps - off);
           const cells = [...p.row].map(c => c === "_" ? "_" : (remain > 1 ? String(remain) : "#"));
-          rows[setIdx][step] = cells.join("");
+          def.rows[step] = cells.join("");
           const bits = cells.map(c => (c === "_" ? 0 : 1));
           addSounded(step, semisFor(
-            { scale: scaleName, transpose: setDefs[setIdx].transpose, chord: setDefs[setIdx].chord },
+            { scale: scaleName, transpose: def.transpose, chord: def.chord },
             bits[0] * 1 + bits[1] * 2 + bits[2] * 4, !!bits[3]));
         }
       });
     });
 
-    const bpm = Math.min(720, Math.max(30, Math.round(midi.bpm / stepBeats)));
+    const bpm = Math.min(MAX_BPM, Math.max(30, Math.round(midi.bpm / stepBeats)));
     const coverage = coverageOf(pool, stepTicks, sounded);
-    // 簡略版（従来2セット）との比較用
     const simple = convertMidi(midi, chordIdx, melodyIdx, scaleName, rootPc, stepBeats);
     const simpleRows = [
       { rows: simple.chordScore.split("\n").filter(l => l !== "===="), transpose: simple.transpose, chord: true },
@@ -2686,16 +2730,19 @@
     ];
     const simpleCoverage = coverageOf(pool, stepTicks, soundedAt(simpleRows, scaleName));
 
-    const setsOut = setDefs.map((def, i) => ({
-      role: def.role, chord: def.chord, transpose: def.transpose,
-      score: withPhrases(rows[i]),
-      rowCount: rows[i].filter(r => r !== "____").length
+    const ordered = [chordDef, melodyDef].concat(defs.filter(d => d !== chordDef && d !== melodyDef))
+      .filter(d => d.rows.some(r => r !== "____"));
+    const setsOut = (ordered.length ? ordered : [melodyDef]).map(def => ({
+      role: def.role, chord: def.chord, transpose: def.transpose, offset: def.offset,
+      score: withPhrases(def.rows),
+      rowCount: def.rows.filter(r => r !== "____").length
     }));
-    let required = 2;
-    setsOut.forEach((s, i) => { if (s.rowCount) required = Math.max(required, i + 1); });
+    const dedicatedSets = setsOut.filter(v => v.offset)
+      .map(v => ({ role: v.role, offset: v.offset, transpose: v.transpose, notes: v.rowCount }));
     return {
-      sets: setsOut, required, steps: totalSteps, bpm, transpose,
-      coverage, simpleCoverage, dedicated
+      sets: setsOut, required: setsOut.length, steps: totalSteps, bpm, transpose,
+      stepBeats, coverage, simpleCoverage,
+      dedicated: dedicatedSets[0] || null, dedicatedSets
     };
   }
 
@@ -2740,7 +2787,7 @@
     const rootSel = mkSelect("主音");
     CHROM.forEach((n, pc) => { const o = document.createElement("option"); o.value = pc; o.textContent = n; rootSel.appendChild(o); });
     const modeSel = mkSelect("モード");
-    [["simple", "簡略（2セット）"], ["full", "完全再現（最大4セット）"]].forEach(([v, t]) => {
+    [["simple", "簡略（2セット）"], ["full", "完全再現（必要分だけセット追加）"]].forEach(([v, t]) => {
       const o = document.createElement("option"); o.value = v; o.textContent = t; modeSel.appendChild(o);
     });
     const quantSel = mkSelect("クオンタイズ");
@@ -2750,13 +2797,14 @@
       const prev = quantTouched ? quantSel.value : "";
       quantSel.innerHTML = "";
       const opts = modeSel.value === "full"
-        ? [["1", "1拍"], ["0.5", "0.5拍（BPM2倍）"], ["0.25", "0.25拍（BPM4倍）"]]
+        ? [["auto", "自動（完全再現できる細かさ）"], ["1", "1拍"], ["0.5", "0.5拍（BPM2倍）"],
+           ["0.25", "0.25拍（BPM4倍）"], ["0.125", "0.125拍（BPM8倍）"], ["0.0625", "0.0625拍（BPM16倍）"]]
         : [["1", "1拍"], ["0.5", "0.5拍（BPM2倍）"]];
       opts.forEach(([v, t]) => {
         const o = document.createElement("option"); o.value = v; o.textContent = t; quantSel.appendChild(o);
       });
       quantSel.value = opts.some(([v]) => v === prev) ? prev
-        : (modeSel.value === "full" ? "0.25" : "1");
+        : (modeSel.value === "full" ? "auto" : "1");
     };
     fillQuant();
     modeSel.addEventListener("change", fillQuant);
@@ -2826,7 +2874,7 @@
       if (!midiData) return;
       const scaleName = scaleSel.value;
       const rootPc = Number(rootSel.value);
-      const stepBeats = Number(quantSel.value);
+      const stepBeats = quantSel.value === "auto" ? 0 : Number(quantSel.value);
       let entry, statusText, flashText;
       if (modeSel.value === "full") {
         const result = convertMidiFull(midiData, Number(chordSel.value), Number(melodySel.value),
@@ -2848,13 +2896,14 @@
           }
         };
         const cov = result.coverage, sim = result.simpleCoverage;
-        statusText = "読み込みました（完全再現）: " + result.steps + "ステップ / BPM " + result.bpm +
+        statusText = "読み込みました（完全再現）: " + result.steps + "ステップ（" + result.stepBeats +
+          "拍ステップ）/ BPM " + result.bpm + " / " + result.required + "セット" +
           " / 再現率 " + cov.pcPct.toFixed(1) + "%（" + cov.pcHit + "/" + cov.total + "音、音高一致 " +
           cov.pitchPct.toFixed(1) + "%、簡略版 " + sim.pcPct.toFixed(1) + "%）" +
           " / " + result.sets.slice(0, result.required).map(s => s.role).join("・") +
-          (result.dedicated
-            ? " / 範囲外専用トラック: 移調" + (result.dedicated.offset > 0 ? "+" : "") +
-              result.dedicated.offset + "で" + result.dedicated.notes + "音を拾いました"
+          (result.dedicatedSets && result.dedicatedSets.length
+            ? " / 範囲外専用トラック: " + result.dedicatedSets.map(v =>
+                "移調" + (v.offset > 0 ? "+" : "") + v.offset + "で" + v.notes + "行").join("、")
             : "");
         flashText = "MIDIを完全再現で読み込みました（再現率 " + cov.pcPct.toFixed(1) + "%）";
       } else {
@@ -2909,6 +2958,8 @@
     const style = document.createElement("style");
     style.id = "kp-mini-css";
     style.textContent = [
+      // セットが多いときは折り返して並べる（形式はセット数によらず同じ）
+      "#kp-sets { display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:16px; overflow-x:auto; max-width:100%; box-sizing:border-box; }",
       // 下部の反転/揺らす/リセット等の共通フッターも隠す
       "body.kp-mini #top-header, body.kp-mini #btn-ui-restore, body.kp-mini #toolbox-footer { display:none !important; }",
       // ルートはスクロールさせず、画面高(100dvh)にぴったり収める
@@ -2920,8 +2971,8 @@
       "body.kp-mini .kp-volume { display:none !important; }",
       "body.kp-mini .kp-store { flex:none !important; max-width:100% !important; }",
       // セット列は残りの高さを全部使い、譜面が画面下まで伸びる
-      "body.kp-mini #kp-sets { flex:1 1 auto !important; min-height:0 !important; flex-wrap:nowrap !important; align-items:stretch !important; gap:10px !important; }",
-      "body.kp-mini #kp-sets > div { flex:1 1 0 !important; min-width:0 !important; min-height:0 !important; height:100% !important; gap:6px !important; }",
+      "body.kp-mini #kp-sets { flex:1 1 auto !important; min-height:0 !important; flex-wrap:nowrap !important; align-items:stretch !important; justify-content:flex-start !important; overflow-x:auto !important; gap:10px !important; }",
+      "body.kp-mini #kp-sets > div { flex:1 0 220px !important; min-width:220px !important; min-height:0 !important; height:100% !important; gap:6px !important; }",
       // ロールとキーだけ: 鍵盤グラフィックは隠す
       "body.kp-mini .kp-lane-view { flex:none !important; width:100% !important; max-width:100% !important; gap:6px !important; }",
       "body.kp-mini .kp-lane-kb { display:none !important; }",
@@ -2955,6 +3006,7 @@
     if (v === numSets) return;
     setNumSets(v);
   }
+  $("kp-numSets").max = MAX_SETS;
   $("kp-numSets").addEventListener("input", onNumSetsInput);
   $("kp-numSets").addEventListener("change", onNumSetsInput);
   window.addEventListener("blur", () => releaseHeldKeys());
@@ -3005,6 +3057,6 @@
       liveVoiceCount: () => liveVoices.size,
       releaseHeldKeys, releaseAll,
       sizeLongTails, playAllScores, stopAllScores, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
-      getSets: () => sets, parseMidi, convertMidi, convertMidiFull, guessMidiTracks, midiTrackInfo },
+      getSets: () => sets, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
   };
 })();
