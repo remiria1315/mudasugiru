@@ -2643,8 +2643,9 @@ let SIM_W = 500;
           try { handlers[simMode].enter({ simMode, prevMode }); } catch (e) { console.warn(e); }
         }
 
-        // URLの#を現在のモードに合わせる（例: #piano）
-        const hashName = modeHashName(simMode);
+        // URLの#を現在のモードに合わせる（例: #piano）。#piano&mini の mini は保持する
+        let hashName = modeHashName(simMode);
+        if (hashName === 'piano' && /(?:^|[&,])mini(?:$|[&,])/.test(location.hash.slice(1))) hashName += '&mini';
         if (hashName && location.hash !== '#' + hashName) {
           try { history.replaceState(null, '', '#' + hashName); } catch (e) {}
         }
@@ -2657,7 +2658,7 @@ let SIM_W = 500;
 
       // URLの#名前からモードを選ぶ（直接開く・戻る/進む・手入力に対応）
       function applyModeFromHash() {
-        const name = decodeURIComponent(location.hash.slice(1));
+        const name = decodeURIComponent(location.hash.slice(1)).split(/[&,]/)[0];
         if (!name) return;
         const def = Object.values(window.MODES || {}).find(d => (d.hash || d.id) === name);
         if (def && def.id !== simMode) setMode(def.id);

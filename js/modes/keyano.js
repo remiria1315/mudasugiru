@@ -794,6 +794,7 @@
     box.appendChild(msg);
 
     const wrap = document.createElement("div");
+    wrap.className = "kp-score-wrap";
     wrap.style.cssText = "position:relative;";
     const view = document.createElement("div");
     view.className = "kp-view";
@@ -1188,6 +1189,52 @@
   }
 
 
+  // ---------- miniモード（#piano&mini） ----------
+  // 譜面・キー（パッド）・ロール（レーン）・譜面ストアだけを出すコンパクト表示。
+  // ヘッダーやセット設定（スケール/移調/BPM/キー割り当て等）は隠す。
+  function parseMini() {
+    const tokens = (location.hash || "").slice(1).split(/[&,]/).map(t => t.trim().toLowerCase());
+    if (tokens.includes("mini")) return true;
+    try { return new URLSearchParams(location.search).has("mini"); } catch (_) { return false; }
+  }
+  let mini = false;
+  function applyMini() {
+    mini = active && parseMini();
+    document.body.classList.toggle("kp-mini", mini);
+    if (active) {
+      requestAnimationFrame(() => { sizeLaneCanvases(); sizeScoreViews(); });
+    }
+    return mini;
+  }
+  (function injectMiniCss() {
+    const style = document.createElement("style");
+    style.id = "kp-mini-css";
+    style.textContent = [
+      "body.kp-mini #top-header, body.kp-mini #btn-ui-restore { display:none !important; }",
+      "body.kp-mini #keyano-panel { padding:8px !important; overflow-y:auto !important; }",
+      "body.kp-mini #keyano-panel > div { gap:8px !important; padding:0 !important; }",
+      // セット数・設定保存/読み込みの行だけ隠す（譜面ストアは残す）
+      "body.kp-mini #keyano-panel > div > div.kp-sub:not(.kp-store) { display:none !important; }",
+      "body.kp-mini .kp-store { max-width:100% !important; }",
+      "body.kp-mini #kp-sets { gap:10px !important; }",
+      "body.kp-mini #kp-sets > div { gap:6px !important; }",
+      // ロールとキーだけ: 鍵盤グラフィックは隠す
+      "body.kp-mini .kp-lane-view { width:420px !important; max-width:94vw !important; gap:6px !important; }",
+      "body.kp-mini .kp-lane-kb { display:none !important; }",
+      "body.kp-mini .kp-lane-cv { height:30vh !important; min-height:150px !important; }",
+      "body.kp-mini .kp-lpad { height:56px !important; }",
+      // カードは譜面だけ: 設定ヘッダー・音名・キー割り当て等を隠す
+      "body.kp-mini .kp-card { width:420px !important; max-width:94vw !important; padding:0 !important; border:none !important; gap:0 !important; }",
+      "body.kp-mini .kp-card > :not(.kp-score) { display:none !important; }",
+      "body.kp-mini .kp-score { border-top:none !important; padding-top:0 !important; margin-top:0 !important; }",
+      // 譜面はビューだけ: タイトル・BPM/再生等の操作行・編集欄を隠す
+      "body.kp-mini .kp-score > :not(.kp-score-wrap) { display:none !important; }",
+      "body.kp-mini .kp-view { height:28vh !important; min-height:140px !important; }",
+    ].join("\n");
+    document.head.appendChild(style);
+  })();
+  window.addEventListener("hashchange", applyMini);
+
   // ---------- 初期化 ----------
   // 数値入力は blur 時に change が出るため、入力中に即反映する。
   // 変更がない値では再構築しない（再構築すると押そうとしたボタンが消えるため）。
@@ -1214,6 +1261,7 @@
     id: "keyano",
     enter() {
       active = true;
+      applyMini();
       sizeLaneCanvases();
       requestAnimationFrame(sizeLaneCanvases);
       cancelAnimationFrame(laneRaf);
@@ -1227,6 +1275,7 @@
     },
     exit() {
       active = false;
+      applyMini();
       cancelAnimationFrame(laneRaf);
       sets.forEach(st => stopScoreSet(st));
       window.removeEventListener("keydown", onKeyDown, true);
@@ -1237,6 +1286,6 @@
       if (cw) cw.style.display = "";
     },
     frame() {},
-    _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore },
+    _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, parseMini, applyMini, isMini: () => mini },
   };
 })();
