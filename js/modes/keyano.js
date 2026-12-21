@@ -447,7 +447,7 @@
         held: [false,false,false,false], cur: null, chord: false,
         laneBlocks: [[], [], [], []], lane: null,
         map: defaultMap(s), scale: SCALE_NAMES[0], transpose: 0,
-        score: { text: "", bpm: 120, auto: true, timers: [], nodes: [], el: null, cursor: 0, playing: false }
+        score: { text: "", bpm: 120, auto: true, timers: [], nodes: [], el: null, cursor: 0, playing: false, editing: false, editSel: { line: 0, col: 0 } }
       };
       if (prev[s]) {
         // セット数を変えても既存セットの設定は保持する
@@ -839,7 +839,17 @@
     if (!active) return;
     const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
     if (tag === "input" || tag === "textarea" || tag === "select") return;
+    // Ctrl+M で mini 切替（#piano <-> #piano&mini）。入力欄では効かせない（上の判定）
+    if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "m") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      location.hash = parseMini() ? "#piano" : "#piano&mini";
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // 譜面エディタ操作中はピアノキーとして扱わない（矢印・数字等はエディタ側）
+    if (e.target && e.target.closest && e.target.closest(".kp-view") &&
+        sets.some(st => st.score.editing)) return;
     const key = e.key.toLowerCase();
     let hit = false;
     sets.forEach(st => st.map.forEach((m, k) => {
@@ -908,6 +918,7 @@
     box.className = "kp-score";
     box.style.cssText = "width:100%;display:flex;flex-direction:column;gap:6px;border-top:0.5px solid var(--border);padding-top:10px;margin-top:4px;box-sizing:border-box;";
     const titleRow = document.createElement("div");
+    titleRow.className = "kp-score-head";
     titleRow.style.cssText = "display:flex;align-items:center;justify-content:center;gap:10px;";
     const title = document.createElement("div");
     title.className = "kp-ink";
@@ -915,6 +926,7 @@
     title.textContent = "楽譜（セット " + (s + 1) + "）";
     const editBtn = document.createElement("button");
     editBtn.type = "button";
+    editBtn.className = "kp-edit-btn";
     editBtn.textContent = "編集";
     editBtn.style.cssText = "font-size:12px;padding:2px 10px;border-radius:999px;cursor:pointer;";
     titleRow.appendChild(title);
@@ -941,6 +953,23 @@
     ctl.appendChild(bpmL); ctl.appendChild(autoL); ctl.appendChild(play); ctl.appendChild(stop);
     box.appendChild(ctl);
 
+    // エディタ用ツールバー（編集モードのときだけ表示。miniでも出す）
+    const editorBar = document.createElement("div");
+    editorBar.className = "kp-editor-bar kp-sub";
+    editorBar.style.cssText = "display:none;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;font-size:12px;";
+    const editorBtns = {};
+    [["addRow", "行追加"], ["addSep", "区切り追加"], ["delRow", "行削除"], ["clear", "クリア"]].forEach(([id, label]) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = label;
+      b.style.cssText = "font-size:12px;padding:2px 10px;border-radius:999px;cursor:pointer;";
+      editorBar.appendChild(b);
+      editorBtns[id] = b;
+    });
+    const editorHint = document.createElement("span");
+    editorHint.textContent = "クリック:#切替 / Shift+クリック・右クリック:拍数 / 矢印:移動 Space:切替 数字:拍数 Enter:行追加 Del:行削除";
+    editorBar.appendChild(editorHint);
+    box.appendChild(editorBar);
+
     const msg = document.createElement("div");
     msg.className = "kp-sub";
     msg.style.cssText = "font-size:13px;min-height:18px;text-align:center;";
@@ -951,6 +980,7 @@
     wrap.style.cssText = "position:relative;";
     const view = document.createElement("div");
     view.className = "kp-view";
+    view.tabIndex = 0;
     view.style.cssText = "position:relative;height:300px;overflow-y:auto;scroll-behavior:smooth;border-radius:8px;padding:6px;box-sizing:border-box;";
     wrap.appendChild(view);
     // 現在位置を示す半透明のバー（楽譜を手でスクロールしても、現在の行の位置に残る）
@@ -965,19 +995,20 @@
     ta.placeholder = SCORE_PLACEHOLDER;
     ta.style.cssText = "width:100%;font-family:var(--font-mono);font-size:14px;box-sizing:border-box;display:none;";
     box.insertBefore(ta, wrap);
-    editBtn.addEventListener("click", () => {
-      const open = ta.style.display === "none";
-      ta.style.display = open ? "block" : "none";
-      editBtn.textContent = open ? "閉じる" : "編集";
-      sizeScoreViews();
-      if (open) ta.focus();
-    });
+    editBtn.addEventListener("click", () => setEditing(st, !st.score.editing));
 
     bpm.value = st.score.bpm;
     auto.checked = st.score.auto;
     ta.value = st.score.text;
-    st.score.el = { box, ta, view, msg, bpm, auto, wrap, bar };
+    st.score.el = { box, ta, view, msg, bpm, auto, wrap, bar, editBtn, editorBar };
     view.addEventListener("scroll", () => updateBar(st), { passive: true });
+    view.addEventListener("click", e => onEditorClick(st, e));
+    view.addEventListener("contextmenu", e => onEditorClick(st, e));
+    view.addEventListener("keydown", e => onEditorKey(st, e));
+    editorBtns.addRow.addEventListener("click", () => editorInsertLine(st, "____"));
+    editorBtns.addSep.addEventListener("click", () => editorInsertLine(st, "===="));
+    editorBtns.delRow.addEventListener("click", () => editorDeleteLine(st));
+    editorBtns.clear.addEventListener("click", () => applyEditorLines(st, []));
     ta.addEventListener("input", () => { st.score.text = ta.value; sharedCursor = 0; resetFollowBeat(); renderScoreView(st); syncCursors(); });
     bpm.addEventListener("change", () => {
       st.score.bpm = Math.min(300, Math.max(30, Number(bpm.value) || 120));
@@ -1032,6 +1063,130 @@
     });
   }
 
+
+  // ---------- 譜面エディタ ----------
+  // 「編集」でグリッド編集モード。セルをクリックで _ <-> #、
+  // Shift+クリック/右クリックで拍数（数字）を循環させる。
+  // キーボード: 矢印=カーソル移動、Space/#=切替、数字=拍数、0/_=消す、
+  // Enter=下に行追加、Delete=行削除、Backspace=セル消去。
+  // 編集結果はテキスト欄・譜面表示・設定保存へ即反映し、進行カーソルは先頭へ戻す。
+  function editorLines(st) {
+    return st.score.text.split(/\r?\n/).map(l => l.trim()).filter(l => l !== "");
+  }
+  function persistSettingsSilent() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(currentData())); } catch (e) {}
+  }
+  function applyEditorLines(st, lines) {
+    st.score.text = lines.join("\n");
+    if (st.score.el) st.score.el.ta.value = st.score.text;
+    const sel = st.score.editSel;
+    sel.line = Math.min(Math.max(0, sel.line), Math.max(0, lines.length - 1));
+    sel.col = Math.min(3, Math.max(0, sel.col));
+    sharedCursor = 0; resetFollowBeat();
+    renderScoreView(st);
+    syncCursors();
+    persistSettingsSilent();
+  }
+  function setEditing(st, on) {
+    st.score.editing = !!on;
+    const el = st.score.el;
+    if (!el) return;
+    el.editBtn.textContent = on ? "閉じる" : "編集";
+    el.editorBar.style.display = on ? "flex" : "none";
+    el.ta.style.display = on ? "block" : "none"; // miniではCSSで隠れる
+    el.view.classList.toggle("kp-editing", !!on);
+    renderScoreView(st);
+    sizeScoreViews();
+    if (on) el.view.focus();
+  }
+  function cycleCell(ch, duration) {
+    if (duration) { // _ -> 2 -> 3 -> ... -> 9 -> _（# は 2 から）
+      if (ch === "_" || ch === "#") return "2";
+      const n = Number(ch);
+      return n >= 9 ? "_" : String(n + 1);
+    }
+    return ch === "_" ? "#" : "_"; // 数字セルもクリックで消える
+  }
+  function editorSetCell(st, line, col, fn) {
+    const lines = editorLines(st);
+    if (!/^[#_1-9]{4}$/.test(lines[line] || "")) return false;
+    const cells = [...lines[line]];
+    cells[col] = fn(cells[col]);
+    lines[line] = cells.join("");
+    st.score.editSel = { line, col };
+    applyEditorLines(st, lines);
+    return true;
+  }
+  function editorInsertLine(st, text) {
+    const lines = editorLines(st);
+    const at = lines.length ? Math.min(st.score.editSel.line + 1, lines.length) : 0;
+    lines.splice(at, 0, text);
+    st.score.editSel = { line: at, col: st.score.editSel.col };
+    applyEditorLines(st, lines);
+  }
+  function editorDeleteLine(st) {
+    const lines = editorLines(st);
+    if (!lines.length) return;
+    lines.splice(Math.min(st.score.editSel.line, lines.length - 1), 1);
+    applyEditorLines(st, lines);
+  }
+  function onEditorClick(st, e) {
+    if (!st.score.editing) return;
+    const cell = e.target.closest ? e.target.closest(".kp-cell") : null;
+    const rowEl = e.target.closest ? e.target.closest("[data-line]") : null;
+    if (!rowEl) return;
+    e.preventDefault();
+    const line = Number(rowEl.dataset.line);
+    if (cell) {
+      const col = Number(cell.dataset.col);
+      const duration = e.type === "contextmenu" || e.shiftKey;
+      editorSetCell(st, line, col, ch => cycleCell(ch, duration));
+    } else {
+      st.score.editSel = { line, col: st.score.editSel.col };
+      renderScoreView(st);
+    }
+    st.score.el.view.focus();
+  }
+  function onEditorKey(st, e) {
+    if (!st.score.editing) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // Ctrl+M 等は通す
+    const lines = editorLines(st);
+    const sel = st.score.editSel;
+    const move = (dl, dc) => {
+      sel.line = Math.min(Math.max(0, sel.line + dl), Math.max(0, lines.length - 1));
+      sel.col = Math.min(3, Math.max(0, sel.col + dc));
+      renderScoreView(st);
+      const row = st.score.el.view.querySelector('[data-line="' + sel.line + '"]');
+      if (row) row.scrollIntoView({ block: "nearest" });
+    };
+    let handled = true;
+    if (e.key === "ArrowUp") move(-1, 0);
+    else if (e.key === "ArrowDown") move(1, 0);
+    else if (e.key === "ArrowLeft") move(0, -1);
+    else if (e.key === "ArrowRight") move(0, 1);
+    else if (e.key === " " || e.key === "#") editorSetCell(st, sel.line, sel.col, ch => cycleCell(ch, false));
+    else if (/^[1-9]$/.test(e.key)) editorSetCell(st, sel.line, sel.col, () => e.key);
+    else if (e.key === "0" || e.key === "_") editorSetCell(st, sel.line, sel.col, () => "_");
+    else if (e.key === "Enter") editorInsertLine(st, "____");
+    else if (e.key === "Delete") editorDeleteLine(st);
+    else if (e.key === "Backspace") editorSetCell(st, sel.line, sel.col, () => "_");
+    else handled = false;
+    if (handled) { e.preventDefault(); e.stopPropagation(); }
+  }
+  (function injectEditorCss() {
+    const style = document.createElement("style");
+    style.id = "kp-editor-css";
+    style.textContent = [
+      ".kp-view.kp-editing .kp-cell { cursor:pointer; }",
+      ".kp-view.kp-editing .kp-row, .kp-view.kp-editing .kp-sep { cursor:pointer; }",
+      ".kp-cell.kp-edit-sel { outline:2px solid #fff; outline-offset:1px; box-shadow:0 0 0 3px #378ADD !important; }",
+      ".kp-row.kp-edit-row, .kp-sep.kp-edit-row { background:rgba(55,138,221,.18); border-radius:6px; }",
+      ".kp-raw { color:#e05a4f; font-family:var(--font-mono); font-size:13px; padding:2px 6px; }",
+      ".kp-editor-empty { text-align:center; font-size:13px; padding:12px 0; }",
+    ].join("\n");
+    document.head.appendChild(style);
+  })();
+
   function renderScoreView(st) {
     const el = st.score.el;
     if (!el) return;
@@ -1039,25 +1194,47 @@
     el.view.innerHTML = "";
     if (parsed.error) el.msg.textContent = parsed.error;
     else if (!st.score.nodes || !st.score.nodes.length) el.msg.textContent = "";
-    parsed.entries.forEach(en => {
-      if (en.sep) {
+    // エディタでそのまま編集できるよう、元の行（区切り・不正行含む）単位で描く
+    const lines = editorLines(st);
+    if (!lines.length && st.score.editing) {
+      const hint = document.createElement("div");
+      hint.className = "kp-editor-empty kp-sub";
+      hint.textContent = "譜面が空です。「行追加」から作れます";
+      el.view.appendChild(hint);
+    }
+    let step = 0;
+    lines.forEach((l, lineIdx) => {
+      const selRow = st.score.editing && st.score.editSel.line === lineIdx;
+      if (/^=+$/.test(l)) {
         const sep = document.createElement("div");
-        sep.className = "kp-sep";
+        sep.className = "kp-sep" + (selRow ? " kp-edit-row" : "");
+        sep.dataset.line = lineIdx;
         el.view.appendChild(sep);
         return;
       }
+      if (!/^[#_1-9]{4}$/.test(l)) {
+        const raw = document.createElement("div");
+        raw.className = "kp-raw" + (selRow ? " kp-edit-row" : "");
+        raw.dataset.line = lineIdx;
+        raw.textContent = l;
+        el.view.appendChild(raw);
+        return;
+      }
       const row = document.createElement("div");
-      row.dataset.step = en.step;
-      row.className = "kp-row";
+      row.dataset.step = step;
+      row.dataset.line = lineIdx;
+      row.className = "kp-row" + (selRow ? " kp-edit-row" : "");
       const num = document.createElement("span");
       num.className = "kp-num";
-      num.textContent = en.step + 1;
+      num.textContent = step + 1;
       row.appendChild(num);
-      en.bits.forEach((b, k) => {
-        const cell = document.createElement("span");
-        const ch = en.cells ? en.cells[k] : (b ? "#" : "_");
+      [...l].forEach((ch, k) => {
+        const b = ch !== "_";
         const isDigit = ch >= "1" && ch <= "9";
-        cell.className = "kp-cell" + (b ? "" : " kp-off") + (isDigit ? " kp-long" : "");
+        const cell = document.createElement("span");
+        cell.dataset.col = k;
+        cell.className = "kp-cell" + (b ? "" : " kp-off") + (isDigit ? " kp-long" : "") +
+          (selRow && st.score.editSel.col === k ? " kp-edit-sel" : "");
         if (b) cell.style.cssText = "background:" + LANE_COLORS[k] + ";color:" + PAD_TEXT[k] + ";" +
           (isDigit ? "font-weight:700;box-shadow:inset 0 0 0 2px rgba(255,255,255,.7);" : "");
         if (isDigit) cell.title = ch + "拍";
@@ -1072,6 +1249,7 @@
         }
         row.appendChild(cell);
       });
+      step++;
       el.view.appendChild(row);
     });
     sizeLongTails(st);
@@ -1555,7 +1733,11 @@
       "body.kp-mini .kp-score { flex:1 1 auto !important; min-height:0 !important; border-top:none !important; padding-top:0 !important; margin-top:0 !important; }",
       // 譜面はビューだけ: タイトル・BPM/再生等の操作行・編集欄を隠す。
       // ビューは残りの高さいっぱい（スクロールは譜面内だけ）
-      "body.kp-mini .kp-score > :not(.kp-score-wrap) { display:none !important; }",
+      "body.kp-mini .kp-score > :not(.kp-score-wrap):not(.kp-score-head):not(.kp-editor-bar) { display:none !important; }",
+      // miniでも編集ボタンとエディタバーは小さく出す（タイトルとテキスト欄は隠す）
+      "body.kp-mini .kp-score-head { justify-content:flex-end !important; }",
+      "body.kp-mini .kp-score-head > :not(.kp-edit-btn) { display:none !important; }",
+      "body.kp-mini .kp-score textarea { display:none !important; }",
       "body.kp-mini .kp-score-wrap { flex:1 1 auto !important; min-height:0 !important; }",
       "body.kp-mini .kp-view { height:100% !important; min-height:0 !important; }",
     ].join("\n");
@@ -1620,6 +1802,7 @@
       getVolume: () => volumePct, setVolume,
       getRelease: () => releaseSec, setRelease,
       liveVoiceCount: () => liveVoices.size,
-      sizeLongTails },
+      sizeLongTails, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
+      getSets: () => sets },
   };
 })();
