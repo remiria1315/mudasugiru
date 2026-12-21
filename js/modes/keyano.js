@@ -202,8 +202,9 @@
       data: {
         numSets: 2,
         sets: [
-          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(0), score: TWINKLE_MELODY, bpm: 100, auto: true, chord: false },
-          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(1), score: TWINKLE_CHORD, bpm: 100, auto: true, chord: true }
+          // 左がコード（和音）、右がメロディ
+          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(0), score: TWINKLE_CHORD, bpm: 100, auto: true, chord: true },
+          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(1), score: TWINKLE_MELODY, bpm: 100, auto: true, chord: false }
         ]
       }
     };
@@ -220,7 +221,25 @@
     }
     try {
       const d = JSON.parse(raw);
-      return Array.isArray(d) ? d.filter(e => e && typeof e.name === "string" && e.data) : [];
+      const list = Array.isArray(d) ? d.filter(e => e && typeof e.name === "string" && e.data) : [];
+      // 旧デフォルト（左メロディ/右和音）のきらきら星は左和音/右メロディへ入れ替える。
+      // 譜面かモードが編集されていたらユーザーのものとして触らない。
+      let migrated = false;
+      list.forEach(e => {
+        const sets = e.name === "きらきら星" && e.data && Array.isArray(e.data.sets) ? e.data.sets : null;
+        if (!sets || sets.length !== 2) return;
+        const [a, b] = sets;
+        const sameScore = (s, ref) => s && typeof s.score === "string" && s.score.trim() === ref;
+        if (sameScore(a, TWINKLE_MELODY) && a.chord === false && sameScore(b, TWINKLE_CHORD) && b.chord === true) {
+          [a.score, b.score] = [b.score, a.score];
+          [a.chord, b.chord] = [b.chord, a.chord];
+          migrated = true;
+        }
+      });
+      if (migrated) {
+        try { localStorage.setItem(SCORE_STORE_KEY, JSON.stringify(list)); } catch (e) {}
+      }
+      return list;
     } catch (e) { return []; }
   }
   function saveScoreStore(list) {
