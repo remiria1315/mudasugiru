@@ -1085,6 +1085,7 @@
     const liteL = document.createElement("label");
     const liteCb = document.createElement("input");
     liteCb.type = "checkbox";
+    liteCb.className = "kp-lite-cb";
     liteCb.checked = liteForced;
     liteCb.addEventListener("change", () => setLiteForced(liteCb.checked));
     liteL.appendChild(liteCb);
@@ -3759,6 +3760,137 @@
     });
   }
 
+
+  // ---------- レイアウト整理（左サイドバー＋設定グループ） ----------
+  // 左: 譜面ストア / 設定（音・表示・保存）/ MIDI読み込み / MIDI出力
+  // 右（メイン）: セット（ロール・譜面・パッド）
+  // mini / midiout の表示ルールはCSS側で従来通り切り替える。
+  let layoutBuilt = false;
+  function kpSection(cls, title) {
+    const sec = document.createElement("section");
+    sec.className = "kp-section " + cls;
+    const h = document.createElement("h3");
+    h.className = "kp-section-title kp-ink";
+    h.textContent = title;
+    sec.appendChild(h);
+    return sec;
+  }
+  function resetSettingsToDefaults() {
+    // 音量・リリース・軽量描画・MIDIベロシティ/チャンネルだけ既定へ。
+    // 譜面・譜面ストア・キー割り当て・スケール等は触らない。
+    setVolume(100, false);
+    setRelease(0.3, false);
+    setLiteForced(false);
+    const liteCb = document.querySelector(".kp-lite-cb");
+    if (liteCb) liteCb.checked = false;
+    midiPanic();
+    midiOut.velocity = 100;
+    midiOut.channels = [];
+    if (midiOut.ui) {
+      midiOut.ui.velSlider.value = 100;
+      midiOut.ui.velText.textContent = "ベロシティ 100";
+    }
+    renderMidiChannels();
+    saveMidiOut();
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(currentData())); } catch (e) {}
+    flash("設定をデフォルトに戻しました（譜面・キー割り当てはそのまま）");
+  }
+  function buildLayout() {
+    const anchor = $("kp-sets");
+    if (!anchor || !anchor.parentNode || layoutBuilt) return;
+    layoutBuilt = true;
+    const host = anchor.parentNode;
+    const layout = document.createElement("div");
+    layout.className = "kp-layout";
+    const sidebar = document.createElement("aside");
+    sidebar.className = "kp-sidebar";
+    const main = document.createElement("div");
+    main.className = "kp-main";
+    host.insertBefore(layout, anchor);
+    layout.appendChild(sidebar);
+    layout.appendChild(main);
+    main.appendChild(anchor);
+
+    const q = (sel) => host.querySelector(sel);
+    // 譜面ストア（全部再生/停止・軽量描画チェック含む）
+    const storeSec = kpSection("kp-section-store", "譜面ストア");
+    const store = q(".kp-store");
+    if (store) storeSec.appendChild(store);
+    sidebar.appendChild(storeSec);
+    // 設定グループ
+    const setSec = kpSection("kp-section-settings", "設定");
+    const numRow = $("kp-numSets") ? $("kp-numSets").closest("div") : null;
+    if (numRow && numRow !== host && !numRow.contains(anchor)) {
+      numRow.classList.add("kp-settings-row");
+      const sub = document.createElement("h4");
+      sub.className = "kp-sub-title kp-ink"; sub.textContent = "セット・保存";
+      setSec.appendChild(sub); setSec.appendChild(numRow);
+    }
+    const vol = q(".kp-volume");
+    if (vol) {
+      const sub = document.createElement("h4");
+      sub.className = "kp-sub-title kp-ink"; sub.textContent = "音";
+      setSec.appendChild(sub); setSec.appendChild(vol);
+    }
+    const dispSub = document.createElement("h4");
+    dispSub.className = "kp-sub-title kp-ink"; dispSub.textContent = "表示";
+    setSec.appendChild(dispSub);
+    const dispNote = document.createElement("div");
+    dispNote.className = "kp-sub kp-settings-note";
+    dispNote.textContent = "軽量描画は譜面ストア欄のチェックで切り替え（Ctrl+M: mini / Ctrl+I: MIDI出力モード）";
+    setSec.appendChild(dispNote);
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "kp-reset-settings";
+    resetBtn.textContent = "設定をデフォルトに戻す";
+    resetBtn.title = "音量100%・リリース0.30s・軽量描画OFF・MIDIベロシティ100/チャンネル既定に戻します（譜面・キー割り当てはそのまま）";
+    resetBtn.addEventListener("click", resetSettingsToDefaults);
+    setSec.appendChild(resetBtn);
+    sidebar.appendChild(setSec);
+    // MIDI読み込み / MIDI出力
+    const midiIn = q(".kp-midi");
+    if (midiIn) {
+      const sec = kpSection("kp-section-midi-in", "MIDI読み込み");
+      sec.appendChild(midiIn); sidebar.appendChild(sec);
+    }
+    const midiOutBox = q(".kp-midiout");
+    if (midiOutBox) {
+      const sec = kpSection("kp-section-midi-out", "MIDI出力");
+      sec.appendChild(midiOutBox); sidebar.appendChild(sec);
+    }
+  }
+  (function injectLayoutCss() {
+    const style = document.createElement("style");
+    style.id = "kp-layout-css";
+    style.textContent = [
+      ".kp-layout { display:flex; gap:16px; align-items:flex-start; width:100%; box-sizing:border-box; }",
+      ".kp-sidebar { flex:0 0 300px; width:300px; display:flex; flex-direction:column; gap:12px; position:sticky; top:8px; max-height:calc(100dvh - 16px); overflow-y:auto; box-sizing:border-box; padding-right:2px; }",
+      ".kp-main { flex:1 1 auto; min-width:0; }",
+      ".kp-section { display:flex; flex-direction:column; gap:6px; align-items:stretch; text-align:left; border:1px solid rgba(128,128,128,.35); border-radius:10px; padding:10px; box-sizing:border-box; }",
+      ".kp-section-title { margin:0; font-size:15px; font-weight:600; }",
+      ".kp-sub-title { margin:6px 0 0; font-size:13px; font-weight:600; opacity:.85; }",
+      ".kp-sidebar .kp-store, .kp-sidebar .kp-midi, .kp-sidebar .kp-midiout { width:100% !important; max-width:none !important; align-items:stretch !important; }",
+      ".kp-sidebar .kp-store > div, .kp-sidebar .kp-midi > div, .kp-sidebar .kp-midiout > div { justify-content:flex-start !important; }",
+      ".kp-sidebar .kp-volume { flex-wrap:wrap; justify-content:flex-start !important; }",
+      ".kp-sidebar select, .kp-sidebar input[type=text] { max-width:100%; box-sizing:border-box; }",
+      ".kp-settings-note { font-size:12px; line-height:1.5; }",
+      ".kp-reset-settings { align-self:flex-start; margin-top:8px; }",
+      "@media (max-width: 900px) { .kp-layout { flex-direction:column; } .kp-sidebar { flex:none; width:100%; position:static; max-height:none; overflow:visible; } .kp-main { width:100%; } }",
+      // mini: サイドバーは上部バー化し、譜面ストアだけ残す（従来の表示ルール維持）
+      "body.kp-mini .kp-layout { flex-direction:column !important; height:100% !important; min-height:0 !important; gap:8px !important; }",
+      "body.kp-mini .kp-sidebar { flex:none !important; width:100% !important; position:static !important; max-height:none !important; overflow:visible !important; }",
+      "body.kp-mini .kp-sidebar > :not(.kp-section-store) { display:none !important; }",
+      "body.kp-mini .kp-section-store { border:none !important; padding:0 !important; }",
+      "body.kp-mini .kp-section-store > .kp-section-title { display:none !important; }",
+      "body.kp-mini .kp-main { flex:1 1 auto !important; min-height:0 !important; width:100% !important; display:flex !important; }",
+      // midiout: MIDI出力セクションだけ残す（従来通りデバイス選択のみ）
+      "body.kp-midiout-mode .kp-sidebar > :not(.kp-section-midi-out) { display:none !important; }",
+      "body.kp-midiout-mode .kp-section-midi-out { border:none !important; padding:0 !important; }",
+      "body.kp-midiout-mode .kp-section-midi-out > .kp-section-title { display:none !important; }",
+    ].join("\n");
+    document.head.appendChild(style);
+  })();
+
   // ---------- miniモード（#piano&mini） ----------
   // 譜面・キー（パッド）・ロール（レーン）・譜面ストアだけを出すコンパクト表示。
   // ヘッダーやセット設定（スケール/移調/BPM/キー割り当て等）は隠す。
@@ -3871,6 +4003,7 @@
   buildScoreStore();
   buildMidiUi();
   buildMidiOutUi();
+  buildLayout();
   buildSets();
   loadSettings(true);
   window.addEventListener("resize", sizeLaneCanvases);
@@ -3915,6 +4048,6 @@
       sizeLongTails, drawScore, scoreGeom, scoreHitTest, SCORE_ROW_H, highlightStep, renderScoreView, playAllScores, stopAllScores, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
       animateScores, playbackFracStep, scoreLinePos, scoreDispStep, noteFrameTime, getPlayback: () => playback,
       midiOut, midiSyncSet, midiPanic, midiSchedule, connectMidiOut, refreshMidiDevices, midiChannelOf,
-      getSets: () => sets, getSharedCanvas: () => sharedCanvas, getLaneRects: () => laneRects, sizeLaneCanvases, drawLaneFrame, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
+      getSets: () => sets, resetSettingsToDefaults, buildLayout, getSharedCanvas: () => sharedCanvas, getLaneRects: () => laneRects, sizeLaneCanvases, drawLaneFrame, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
   };
 })();
