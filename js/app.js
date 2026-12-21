@@ -2202,6 +2202,11 @@ let SIM_W = 500;
         const t0 = performance.now();
         if (simMode === 'muda') {
           mudaFrame(now);
+        } else if (simMode === 'keyano') {
+          // ピアノモードでは砂物理・描画を回さない（隠れたcanvasへの描画が
+          // フレームを食い、譜面再生の音途切れ・FPS低下の原因になる）。
+          // FPS表示だけこのループで更新し、描画はkeyano側のrAFが担当。
+          updateSandSound(0);
         } else {
           if (!lastHourglassTickMs) lastHourglassTickMs = now;
           const dSec = Math.min(0.25, Math.max(0, (now - lastHourglassTickMs) / 1000));
@@ -2234,8 +2239,8 @@ let SIM_W = 500;
           const elapsed = (now - fpsLast) / 1000;
           const fps = Math.round(fpsFrames / elapsed);
           const fpsEl = document.getElementById('stat-fps');
-          fpsEl.textContent = fps;
-          fpsEl.className = fps >= 45 ? 'font-semibold text-emerald-400' : (fps >= 20 ? 'font-semibold text-amber-400' : 'font-semibold text-red-400');
+          if (fpsEl) fpsEl.textContent = fps;
+          if (fpsEl) fpsEl.className = fps >= 45 ? 'font-semibold text-emerald-400' : (fps >= 20 ? 'font-semibold text-amber-400' : 'font-semibold text-red-400');
           document.getElementById('stat-ms').textContent = `${dtSim.toFixed(1)}ms`;
 
           if (simMode === 'hourglass') {

@@ -1995,7 +1995,7 @@
     st.score.cursor = i;
     const row = (st.score.rowEls || [])[i];
     if (!row) return;
-    if (st.score.auto && !(st.score.playing && liteLevel >= 2)) {
+    if (st.score.auto) { // lite2でも1Hzハイライト時にスクロールする（完全停止しない）
       // 楽譜欄の中だけをスクロールする（画面全体は動かさない）。
       // 高速再生では smooth スクロールが常時アニメーションになって重いので
       // 即時スクロールにする。ゆっくりした追従のときだけ smooth。
@@ -2030,7 +2030,7 @@
   function initialLiteLevel(targets, bpm) {
     if (liteForced) return 2;
     const total = targets.reduce((a, t) => a + t.parsed.steps.length, 0);
-    if (targets.length >= 9 || total >= 20000) return 2;
+    // level2（スクロール間引き最大）は手動ONのときだけ。自動ではlevel1まで
     if (targets.length >= 5 || total >= 8000 || bpm >= 360) return 1;
     return 0;
   }
@@ -2042,7 +2042,7 @@
       if (dt > 0 && dt < 250) frameDtEma = frameDtEma * 0.9 + dt * 0.1;
     }
     lastFramePerf = nowMs;
-    if (!playback || liteLevel >= 2) { frameSlowCount = 0; return; }
+    if (!playback || liteLevel >= (liteForced ? 2 : 1)) { frameSlowCount = 0; return; }
     if (frameDtEma > 26) {
       if (++frameSlowCount >= 30) {
         liteLevel++;
@@ -2051,6 +2051,93 @@
         flash("重いので軽量描画を強めました（level " + liteLevel + "）");
       }
     } else frameSlowCount = 0;
+  }
+
+
+  // ---------- セットごとのWorker（自動再生中のみ） ----------
+  // セットごとにinline Blob Workerを1つ作り、譜面パース＋ステップ
+  // スケジューリングを任せる。Workerは音符イベント（semis・開始offset・
+  // 長さ）を少し先までまとめてpostし、メインはオシレータ生成とUIだけ。
+  // 開始時刻は全Worker共通のepoch msで渡すのでセット間は同期する。
+  // Workerが使えない環境ではメインスレッドの従来スケジューラに落ちる。
+  // 上限はセット数そのもの（最大16）。停止・終了・モード退出でterminate。
+  const SET_WORKER_SRC = `
+    'use strict';
+    let notes = [], timer = null, next = 0, startEpoch = 0, durSec = 0.5;
+    function semisOf(sc, transpose, idx) {
+      const len = sc.length, j = idx - 1;
+      const m = ((j % len) + len) % len, oct = Math.floor(j / len);
+      return sc[m] + 12 * oct + transpose;
+    }
+    function semisFor(sc, transpose, chord, idx, green) {
+      const len = sc.length;
+      if (!chord) { const i = idx + (green ? len : 0); return i === 0 ? [] : [semisOf(sc, transpose, i)]; }
+      if (idx === 0 && !green) return [];
+      if (len < 3) {
+        const degs = idx === 0 ? [3,5,7,9] : [idx,idx+2,idx+4].concat(green ? [idx+6] : []);
+        return degs.map(d => semisOf(sc, transpose, d));
+      }
+      if (idx === 0) {
+        const root = semisOf(sc, transpose, 3) - transpose;
+        return [-8,4,-1,2,8].map(v => v + (root - 4) + transpose);
+      }
+      const degs = [idx, idx+2, idx+4]; if (green) degs.push(idx+6);
+      const pcs = degs.map(d => { const v = semisOf(sc, transpose, d) - transpose; return ((v % 12) + 12) % 12; });
+      const upper = pcs.map(pc => ((pc + 3) % 12) - 3);
+      const voicing = [];
+      [pcs[0]-12].concat(upper).forEach(v => { if (!voicing.includes(v)) voicing.push(v); });
+      return voicing.map(v => v + transpose);
+    }
+    function parseNotes(text, sc, transpose, chord) {
+      const out = []; let step = 0;
+      for (const raw of text.split(/\\r?\\n/)) {
+        const l = raw.trim(); if (!l) continue;
+        if (/^=+$/.test(l)) continue;
+        if (!/^[#_1-9]{4}$/.test(l)) return { error: 'parse', notes: out, steps: step };
+        const cells = [...l];
+        const bits = cells.map(c => c === '_' ? 0 : 1);
+        const dur = Math.max(1, ...cells.map(c => (c >= '1' && c <= '9') ? Number(c) : 1));
+        const idx = bits[0] + bits[1]*2 + bits[2]*4;
+        const semis = semisFor(sc, transpose, chord, idx, !!bits[3]);
+        if (semis.length) out.push({ step, semis, durSteps: dur });
+        step++;
+      }
+      return { notes: out, steps: step };
+    }
+    function tick() {
+      const horizon = (Date.now() - startEpoch) / 1000 + 0.8;
+      const batch = [];
+      while (next < notes.length && notes[next].step * durSec <= horizon) {
+        const n = notes[next++];
+        batch.push({ step: n.step, offset: n.step * durSec, semis: n.semis, durSteps: n.durSteps });
+      }
+      if (batch.length) postMessage({ type: 'notes', batch });
+      if (next >= notes.length && timer) { clearInterval(timer); timer = null; postMessage({ type: 'done' }); }
+    }
+    onmessage = e => {
+      const m = e.data || {};
+      if (m.type === 'start') {
+        const r = parseNotes(m.text, m.scale, m.transpose, m.chord);
+        notes = r.notes; next = 0; startEpoch = m.startEpoch; durSec = m.durSec;
+        postMessage({ type: 'ready', steps: r.steps, noteCount: notes.length, error: r.error || null });
+        if (timer) clearInterval(timer);
+        timer = setInterval(tick, 25); tick();
+      } else if (m.type === 'stop') {
+        if (timer) { clearInterval(timer); timer = null; }
+      }
+    };
+  `;
+  let setWorkerUrl = null;
+  function makeSetWorker() {
+    if (typeof Worker === "undefined" || typeof Blob === "undefined" || !URL.createObjectURL) return null;
+    try {
+      if (!setWorkerUrl) setWorkerUrl = URL.createObjectURL(new Blob([SET_WORKER_SRC], { type: "text/javascript" }));
+      return new Worker(setWorkerUrl);
+    } catch (e) { return null; }
+  }
+  function terminatePlaybackWorkers() {
+    if (!playback) return;
+    playback.targets.forEach(t => { if (t.worker) { try { t.worker.terminate(); } catch (e) {} t.worker = null; } });
   }
 
   // ---------- 自動再生スケジューラ ----------
@@ -2062,8 +2149,10 @@
   function scheduleStepVoice(st, step, s0, dur) {
     const bits = step.bits;
     const semis = semisFor(st, bits[0] * 1 + bits[1] * 2 + bits[2] * 4, !!bits[3]);
+    scheduleSemisVoice(st, semis, s0, dur * (step.dur || 1));
+  }
+  function scheduleSemisVoice(st, semis, s0, noteDur) {
     if (!semis.length) return;
-    const noteDur = dur * (step.dur || 1);
     const vol = 0.25 / Math.sqrt(semis.length);
     semis.forEach(semi => {
       const o = ctx.createOscillator(), g = ctx.createGain();
@@ -2088,7 +2177,8 @@
     const nowPerf = performance.now() / 1000;
     playback.targets.forEach(t => {
       const steps = t.parsed.steps;
-      while (t.next < steps.length && playback.t0 + t.next * playback.dur <= horizon) {
+      // Worker担当セットの音符予約はWorkerからのbatchで来る
+      while (!t.worker && t.next < steps.length && playback.t0 + t.next * playback.dur <= horizon) {
         scheduleStepVoice(t.st, steps[t.next], playback.t0 + t.next * playback.dur, playback.dur);
         t.next++;
       }
@@ -2125,6 +2215,7 @@
     });
     if (now >= playback.t0 + playback.endBeat * playback.dur + 0.1) {
       const done = playback.targets;
+      terminatePlaybackWorkers();
       clearInterval(playback.timer);
       playback = null;
       liteLevel = 0;
@@ -2137,6 +2228,7 @@
   }
   function stopPlayback() {
     if (!playback) return;
+    terminatePlaybackWorkers();
     clearInterval(playback.timer);
     playback = null;
     liteLevel = 0;
@@ -2145,6 +2237,7 @@
   function stopScoreSet(st, msg) {
     st.score.playing = false;
     if (playback) {
+      playback.targets.forEach(t => { if (t.st === st && t.worker) { try { t.worker.terminate(); } catch (e) {} t.worker = null; } });
       playback.targets = playback.targets.filter(t => t.st !== st);
       if (!playback.targets.length) stopPlayback();
     }
@@ -2193,6 +2286,27 @@
     liteLevel = initialLiteLevel(pbTargets, bpm);
     if (liteLevel) flash("軽量描画で再生します（level " + liteLevel + "）");
     playback = { t0: ctx.currentTime + 0.05, dur, endBeat, timer: null, targets: pbTargets };
+    // セットごとにWorkerを起動。全Workerへ同じ開始epochを渡して同期させる。
+    // 音符batchは t0+offset に予約する。Worker生成に失敗したセットは
+    // メインスレッドのスケジューラがそのまま担当する（フォールバック）。
+    const startEpoch = Date.now() + 50;
+    pbTargets.forEach(t => {
+      const w = makeSetWorker();
+      if (!w) return;
+      t.worker = w;
+      w.onmessage = e => {
+        if (!playback || t.worker !== w) return;
+        const m = e.data || {};
+        if (m.type === "notes") {
+          m.batch.forEach(n => scheduleSemisVoice(t.st, n.semis, playback.t0 + n.offset, playback.dur * n.durSteps));
+        }
+      };
+      w.onerror = () => { // Workerが落ちたらメイン担当に戻す（再生は止めない）
+        if (t.worker === w) { t.worker = null; t.next = Math.max(0, Math.floor((ctx.currentTime - playback.t0) / playback.dur)); }
+        try { w.terminate(); } catch (err) {}
+      };
+      w.postMessage({ type: "start", text: t.st.score.text, scale: scaleOf(t.st), transpose: t.st.transpose, chord: !!t.st.chord, startEpoch, durSec: dur });
+    });
     playbackTick();
     playback.timer = setInterval(playbackTick, 25);
   }
@@ -2429,6 +2543,11 @@
   let fpsCount = 0, fpsLastMs = 0;
   function drawLaneFrame() {
     if (!active) return;
+    // 先に次フレームを予約する。描画で例外が出てもループとFPS表示が死なない
+    laneRaf = requestAnimationFrame(drawLaneFrame);
+    try { drawLaneFrameBody(); } catch (e) { /* 1フレーム落として継続 */ }
+  }
+  function drawLaneFrameBody() {
     const nowMs = performance.now();
     noteFrameTime(nowMs);
     // canvasのfps表示: この単一rAFループの実フレーム数を出す（0のままにしない）
@@ -2462,7 +2581,6 @@
         st._laneWasBusy = st.laneBlocks.some(a => a.length);
       }
     });
-    laneRaf = requestAnimationFrame(drawLaneFrame);
   }
 
 
@@ -3311,7 +3429,7 @@
     _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, parseMini, applyMini, isMini: () => mini,
       beatState: () => ({ latched: beatLatched, latchedCursor: beatLatchedCursor, queued: beatQueuedCursor, timer: beatTimer !== null }),
       getVolume: () => volumePct, setVolume,
-      getLite: () => ({ forced: liteForced, level: liteLevel }), setLiteForced, initialLiteLevel,
+      getLite: () => ({ forced: liteForced, level: liteLevel }), setLiteForced, initialLiteLevel, getWorkerCount: () => playback ? playback.targets.filter(t => t.worker).length : 0, workerSrc: SET_WORKER_SRC,
       getRelease: () => releaseSec, setRelease,
       liveVoiceCount: () => liveVoices.size,
       releaseHeldKeys, releaseAll,
