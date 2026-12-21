@@ -1438,9 +1438,8 @@
       const gap = document.body.classList.contains("kp-mini") ? 8 : SCORE_BOTTOM_GAP;
       const h = Math.max(120, Math.floor(panel.clientHeight - top - gap));
       v.style.height = h + "px";
-      st.score._rowOffsets = null;
       st.score._viewH = h;
-      sizeLongTails(st);
+      sizeScoreCanvas(st);
     });
   }
 
@@ -1512,13 +1511,19 @@
     const view = document.createElement("div");
     view.className = "kp-view";
     view.tabIndex = 0;
-    view.style.cssText = "position:relative;height:300px;overflow-y:auto;scroll-behavior:smooth;border-radius:8px;padding:6px;box-sizing:border-box;";
+    view.style.cssText = "position:relative;height:300px;overflow-y:auto;overflow-x:hidden;border-radius:8px;box-sizing:border-box;";
+    // 譜面はDOM行ではなくcanvas描画。スクロール領域の高さだけスペーサーで
+    // 確保し、canvasはstickyで画面内に張り付いて可視行だけを描く。
+    // 数千行×多セットでもDOMはセットあたり数個で済む。
+    const spacer = document.createElement("div");
+    spacer.className = "kp-score-spacer";
+    spacer.style.cssText = "position:relative;width:100%;";
+    const scoreCanvas = document.createElement("canvas");
+    scoreCanvas.className = "kp-score-canvas";
+    scoreCanvas.style.cssText = "position:sticky;top:0;display:block;width:100%;";
+    spacer.appendChild(scoreCanvas);
+    view.appendChild(spacer);
     wrap.appendChild(view);
-    // 現在位置を示す半透明のバー（楽譜を手でスクロールしても、現在の行の位置に残る）
-    const bar = document.createElement("div");
-    bar.className = "kp-bar";
-    bar.style.cssText = "position:absolute;left:0;right:0;top:0;height:30px;border-radius:8px;pointer-events:none;display:none;z-index:1;";
-    wrap.appendChild(bar);
     box.appendChild(wrap);
 
     const ta = document.createElement("textarea");
@@ -1531,8 +1536,8 @@
     bpm.value = st.score.bpm;
     auto.checked = st.score.auto;
     ta.value = st.score.text;
-    st.score.el = { box, ta, view, msg, bpm, auto, wrap, bar, editBtn, editorBar };
-    view.addEventListener("scroll", () => queueUpdateBar(st), { passive: true });
+    st.score.el = { box, ta, view, msg, bpm, auto, wrap, canvas: scoreCanvas, spacer, editBtn, editorBar };
+    view.addEventListener("scroll", () => queueDrawScore(st), { passive: true });
     view.addEventListener("click", e => onEditorClick(st, e));
     view.addEventListener("contextmenu", e => onEditorClick(st, e));
     view.addEventListener("keydown", e => onEditorKey(st, e));
@@ -1561,42 +1566,186 @@
     setCursor(st, st.score.cursor || 0);
   }
 
-  // 延長ノーツの表示: 数字セルから拍数ぶん下へ尾を伸ばす（行は1拍グリッドのまま）
-  (function injectLongNoteCss() {
-    const style = document.createElement("style");
-    style.id = "kp-long-css";
-    style.textContent = [
-      ".kp-row { position:relative; }",
-      // 画面外の行は描画をサボる（数千行×多セットでもスクロールが軽い）。
-      // 尾がはみ出す行は paint containment で切れるので除外する。
-      ".kp-row:not(.kp-has-tail) { content-visibility:auto; contain-intrinsic-size:auto 30px; }",
-      ".kp-row { contain:layout paint; }",
-      ".kp-bar { will-change:transform; }",
-      ".kp-cell { position:relative; }",
-      ".kp-tail { position:absolute; left:50%; transform:translateX(-50%); top:55%;" +
-        " width:38%; height:calc((var(--dur,1) - 1) * 30px + 12px); border-radius:999px;" +
-        " opacity:.55; pointer-events:none; z-index:3; }",
-    ].join("\n");
-    document.head.appendChild(style);
-  })();
-  function sizeLongTails(st) {
+  // ---------- 譜面canvas描画 ----------
+  // DOM行をやめてcanvasに可視行だけ描く（仮想化）。行高は固定30pxなので
+  // 行⇔座標の変換は割り算だけ。延長ノーツの尾・現在位置バー・エディタ
+  // カーソルも全部canvas側で描く。
+  const SCORE_ROW_H = 30;
+  const SCORE_PAD = 6;
+  const SCORE_NUM_W = 34;
+  const SCORE_GAP = 4;
+  function scoreGeom(st) {
+    const w = (st.score.el && st.score.el.view.clientWidth) || 300;
+    const cellW = Math.max(10, (w - SCORE_PAD * 2 - SCORE_NUM_W - SCORE_GAP * 3) / 4);
+    return { w, cellW, rowH: SCORE_ROW_H,
+      cellX: k => SCORE_PAD + SCORE_NUM_W + k * (cellW + SCORE_GAP) };
+  }
+  // クリック座標→行/列。列はセル外（番号欄・隙間）なら-1
+  function scoreHitTest(st, clientX, clientY) {
     const el = st.score.el;
-    if (!el) return;
-    const rows = st.score.rowEls || [];
-    if (!rows.length) return;
-    let pitch = 0;
-    for (let i = 1; i < rows.length; i++) {
-      if (Number(rows[i].dataset.step) === Number(rows[i - 1].dataset.step) + 1) {
-        pitch = rows[i].offsetTop - rows[i - 1].offsetTop;
-        if (pitch > 0) break;
+    if (!el) return null;
+    const r = el.view.getBoundingClientRect();
+    const x = clientX - r.left;
+    const y = clientY - r.top + el.view.scrollTop;
+    const line = Math.floor(y / SCORE_ROW_H);
+    const lines = st.score._lines || [];
+    if (line < 0 || line >= lines.length) return null;
+    const g = scoreGeom(st);
+    let col = -1;
+    for (let k = 0; k < 4; k++) {
+      const cx = g.cellX(k);
+      if (x >= cx && x < cx + g.cellW) { col = k; break; }
+    }
+    return { line, col };
+  }
+  function sizeScoreCanvas(st) {
+    const el = st.score.el;
+    if (!el || !el.canvas) return;
+    const viewH = el.view.clientHeight;
+    if (viewH) el.canvas.style.height = viewH + "px";
+    const totalH = (st.score._lines ? st.score._lines.length : 0) * SCORE_ROW_H + SCORE_PAD * 2;
+    if (el.spacer) el.spacer.style.height = Math.max(totalH, viewH || 0) + "px";
+    drawScore(st);
+  }
+  // 旧名（テスト互換）: 尾のサイズ調整はcanvas再描画に置き換わった
+  function sizeLongTails(st) { sizeScoreCanvas(st); }
+  function queueDrawScore(st) {
+    if (st.score._drawQueued) return;
+    st.score._drawQueued = true;
+    requestAnimationFrame(() => { st.score._drawQueued = false; drawScore(st); });
+  }
+  function drawScore(st) {
+    const el = st.score.el;
+    if (!el || !el.canvas) return;
+    const view = el.view;
+    const w = view.clientWidth, h = view.clientHeight;
+    if (!w || !h) { st.score._drawnRows = 0; return; }
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const cv = el.canvas;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr);
+      cv.height = Math.round(h * dpr);
+    }
+    if (cv.style.height !== h + "px") cv.style.height = h + "px";
+    const g = cv.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const lines = st.score._lines || [];
+    const scrollTop = view.scrollTop;
+    const geom = scoreGeom(st);
+    if (!lines.length) {
+      st.score._drawnRows = 0;
+      if (st.score.editing) {
+        g.fillStyle = "rgba(140,140,140,.9)";
+        g.font = "13px sans-serif";
+        g.textAlign = "center"; g.textBaseline = "middle";
+        g.fillText("譜面が空です。「行追加」から作れます", w / 2, 24);
+      }
+      return;
+    }
+    // 可視行だけ描く。尾が上から伸びてくる分だけ少し遡る
+    const first = Math.max(0, Math.floor(scrollTop / SCORE_ROW_H));
+    const last = Math.min(lines.length - 1, Math.ceil((scrollTop + h) / SCORE_ROW_H));
+    st.score._drawnRows = Math.max(0, last - first + 1);
+    const lineY = i => i * SCORE_ROW_H - scrollTop + SCORE_PAD;
+    // エディタ選択行の背景
+    if (st.score.editing && st.score.editSel.line >= first && st.score.editSel.line <= last) {
+      g.fillStyle = "rgba(55,138,221,.18)";
+      g.fillRect(2, lineY(st.score.editSel.line) + 1, w - 4, SCORE_ROW_H - 2);
+    }
+    const tails = [];
+    for (let i = first; i <= last; i++) {
+      const l = lines[i];
+      const y = lineY(i);
+      if (/^=+$/.test(l)) {
+        g.strokeStyle = "rgba(140,140,140,.55)";
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(SCORE_PAD + SCORE_NUM_W, y + SCORE_ROW_H / 2);
+        g.lineTo(w - SCORE_PAD, y + SCORE_ROW_H / 2);
+        g.stroke();
+        continue;
+      }
+      if (!/^[#_1-9]{4}$/.test(l)) {
+        g.fillStyle = "#e05a4f";
+        g.font = "13px monospace";
+        g.textAlign = "left"; g.textBaseline = "middle";
+        g.fillText(l, SCORE_PAD + SCORE_NUM_W, y + SCORE_ROW_H / 2);
+        continue;
+      }
+      const step = st.score._stepOfLine ? st.score._stepOfLine[i] : -1;
+      g.fillStyle = "rgba(140,140,140,.95)";
+      g.font = "11px sans-serif";
+      g.textAlign = "right"; g.textBaseline = "middle";
+      g.fillText(String(step + 1), SCORE_PAD + SCORE_NUM_W - 6, y + SCORE_ROW_H / 2);
+      [...l].forEach((ch, k) => {
+        const on = ch !== "_";
+        const isDigit = ch >= "1" && ch <= "9";
+        const x = geom.cellX(k);
+        const cy = y + 3, chH = SCORE_ROW_H - 6;
+        g.beginPath();
+        if (g.roundRect) g.roundRect(x, cy, geom.cellW, chH, 6); else g.rect(x, cy, geom.cellW, chH);
+        g.fillStyle = on ? LANE_COLORS[k] : "rgba(140,140,140,.16)";
+        g.fill();
+        if (isDigit) {
+          g.lineWidth = 2;
+          g.strokeStyle = "rgba(255,255,255,.7)";
+          g.stroke();
+          if (Number(ch) > 1) tails.push({ k, x, y: y + SCORE_ROW_H / 2, dur: Number(ch) });
+        }
+        g.fillStyle = on ? PAD_TEXT[k] : "rgba(140,140,140,.8)";
+        g.font = (isDigit ? "700 " : "") + "14px monospace";
+        g.textAlign = "center"; g.textBaseline = "middle";
+        g.fillText(ch, x + geom.cellW / 2, y + SCORE_ROW_H / 2 + 1);
+        if (st.score.editing && st.score.editSel.line === i && st.score.editSel.col === k) {
+          g.lineWidth = 2;
+          g.strokeStyle = "#378ADD";
+          g.strokeRect(x - 1.5, cy - 1.5, geom.cellW + 3, chH + 3);
+          g.strokeStyle = "#fff";
+          g.lineWidth = 1;
+          g.strokeRect(x - 3, cy - 3, geom.cellW + 6, chH + 6);
+        }
+      });
+    }
+    // 可視範囲より上から伸びてくる尾（最大9拍）
+    for (let i = Math.max(0, first - 9); i < first; i++) {
+      const l = lines[i];
+      if (!/^[#_1-9]{4}$/.test(l)) continue;
+      [...l].forEach((ch, k) => {
+        if (ch >= "2" && ch <= "9" && i + Number(ch) > first)
+          tails.push({ k, x: geom.cellX(k), y: lineY(i) + SCORE_ROW_H / 2, dur: Number(ch) });
+      });
+    }
+    // 延長ノーツの尾: 数字セルから拍数ぶん下へ伸ばす
+    tails.forEach(t => {
+      const tw = geom.cellW * 0.38;
+      const tx = t.x + (geom.cellW - tw) / 2;
+      const th = (t.dur - 1) * SCORE_ROW_H + 12;
+      g.globalAlpha = 0.55;
+      g.fillStyle = LANE_COLORS[t.k];
+      g.beginPath();
+      if (g.roundRect) g.roundRect(tx, t.y, tw, th, tw / 2); else g.rect(tx, t.y, tw, th);
+      g.fill();
+      g.globalAlpha = 1;
+    });
+    // 現在位置バー（延長ノーツの行は拍数ぶん伸びる）
+    const cur = st.score.cursor;
+    const steps = parsedOf(st).steps;
+    const curLine = st.score._lineOfStep ? st.score._lineOfStep[cur] : undefined;
+    if (cur < steps.length && curLine !== undefined) {
+      const dur = (steps[cur] && steps[cur].dur) || 1;
+      const y = lineY(curLine);
+      const bh = dur * SCORE_ROW_H;
+      if (y + bh > 0 && y < h) {
+        g.fillStyle = "rgba(55,138,221,.22)";
+        g.beginPath();
+        if (g.roundRect) g.roundRect(2, y + 1, w - 4, bh - 2, 8); else g.rect(2, y + 1, w - 4, bh - 2);
+        g.fill();
+        g.strokeStyle = "rgba(55,138,221,.65)";
+        g.lineWidth = 1.5;
+        g.stroke();
       }
     }
-    if (!pitch) return; // 非表示中はCSSの近似高さのまま
-    const rowH = rows[0].offsetHeight || pitch;
-    el.view.querySelectorAll(".kp-tail").forEach(tail => {
-      const dur = Number(tail.dataset.dur) || 1;
-      tail.style.height = Math.max(8, (dur - 1) * pitch + rowH * 0.45) + "px";
-    });
   }
 
 
@@ -1668,17 +1817,15 @@
   }
   function onEditorClick(st, e) {
     if (!st.score.editing) return;
-    const cell = e.target.closest ? e.target.closest(".kp-cell") : null;
-    const rowEl = e.target.closest ? e.target.closest("[data-line]") : null;
-    if (!rowEl) return;
+    const hit = scoreHitTest(st, e.clientX, e.clientY);
+    if (!hit) return;
     e.preventDefault();
-    const line = Number(rowEl.dataset.line);
-    if (cell) {
-      const col = Number(cell.dataset.col);
+    const lines = st.score._lines || [];
+    if (hit.col >= 0 && /^[#_1-9]{4}$/.test(lines[hit.line] || "")) {
       const duration = e.type === "contextmenu" || e.shiftKey;
-      editorSetCell(st, line, col, ch => cycleCell(ch, duration));
+      editorSetCell(st, hit.line, hit.col, ch => cycleCell(ch, duration));
     } else {
-      st.score.editSel = { line, col: st.score.editSel.col };
+      st.score.editSel = { line: hit.line, col: st.score.editSel.col };
       renderScoreView(st);
     }
     st.score.el.view.focus();
@@ -1691,9 +1838,13 @@
     const move = (dl, dc) => {
       sel.line = Math.min(Math.max(0, sel.line + dl), Math.max(0, lines.length - 1));
       sel.col = Math.min(3, Math.max(0, sel.col + dc));
+      // 選択行が見える位置までスクロールしてから描く
+      const view = st.score.el.view;
+      const top = sel.line * SCORE_ROW_H;
+      if (top < view.scrollTop) view.scrollTop = top;
+      else if (top + SCORE_ROW_H > view.scrollTop + view.clientHeight)
+        view.scrollTop = top + SCORE_ROW_H - view.clientHeight;
       renderScoreView(st);
-      const row = st.score.el.view.querySelector('[data-line="' + sel.line + '"]');
-      if (row) row.scrollIntoView({ block: "nearest" });
     };
     let handled = true;
     if (e.key === "ArrowUp") move(-1, 0);
@@ -1713,12 +1864,7 @@
     const style = document.createElement("style");
     style.id = "kp-editor-css";
     style.textContent = [
-      ".kp-view.kp-editing .kp-cell { cursor:pointer; }",
-      ".kp-view.kp-editing .kp-row, .kp-view.kp-editing .kp-sep { cursor:pointer; }",
-      ".kp-cell.kp-edit-sel { outline:2px solid #fff; outline-offset:1px; box-shadow:0 0 0 3px #378ADD !important; }",
-      ".kp-row.kp-edit-row, .kp-sep.kp-edit-row { background:rgba(55,138,221,.18); border-radius:6px; }",
-      ".kp-raw { color:#e05a4f; font-family:var(--font-mono); font-size:13px; padding:2px 6px; }",
-      ".kp-editor-empty { text-align:center; font-size:13px; padding:12px 0; }",
+      ".kp-view.kp-editing .kp-score-canvas { cursor:pointer; }",
     ].join("\n");
     document.head.appendChild(style);
   })();
@@ -1727,72 +1873,23 @@
     const el = st.score.el;
     if (!el) return;
     const parsed = parsedOf(st);
-    el.view.innerHTML = "";
     if (parsed.error) el.msg.textContent = parsed.error;
     else if (!st.score.nodes || !st.score.nodes.length) el.msg.textContent = "";
-    // エディタでそのまま編集できるよう、元の行（区切り・不正行含む）単位で描く
+    // エディタでそのまま編集できるよう、元の行（区切り・不正行含む）単位で持つ。
+    // DOMは作らず、行モデル＋ステップ対応表だけ更新してcanvasを描き直す。
     const lines = editorLines(st);
-    if (!lines.length && st.score.editing) {
-      const hint = document.createElement("div");
-      hint.className = "kp-editor-empty kp-sub";
-      hint.textContent = "譜面が空です。「行追加」から作れます";
-      el.view.appendChild(hint);
-    }
+    st.score._lines = lines;
+    st.score._stepOfLine = new Array(lines.length).fill(-1);
+    st.score._lineOfStep = [];
     let step = 0;
-    st.score.rowEls = []; // ステップ→行要素（querySelectorをステップごとに回さない）
-    st.score._rowOffsets = null;
-    lines.forEach((l, lineIdx) => {
-      const selRow = st.score.editing && st.score.editSel.line === lineIdx;
-      if (/^=+$/.test(l)) {
-        const sep = document.createElement("div");
-        sep.className = "kp-sep" + (selRow ? " kp-edit-row" : "");
-        sep.dataset.line = lineIdx;
-        el.view.appendChild(sep);
-        return;
+    lines.forEach((l, i) => {
+      if (/^[#_1-9]{4}$/.test(l)) {
+        st.score._stepOfLine[i] = step;
+        st.score._lineOfStep[step] = i;
+        step++;
       }
-      if (!/^[#_1-9]{4}$/.test(l)) {
-        const raw = document.createElement("div");
-        raw.className = "kp-raw" + (selRow ? " kp-edit-row" : "");
-        raw.dataset.line = lineIdx;
-        raw.textContent = l;
-        el.view.appendChild(raw);
-        return;
-      }
-      const row = document.createElement("div");
-      row.dataset.step = step;
-      row.dataset.line = lineIdx;
-      row.className = "kp-row" + (selRow ? " kp-edit-row" : "") +
-        (/[2-9]/.test(l) ? " kp-has-tail" : "");
-      const num = document.createElement("span");
-      num.className = "kp-num";
-      num.textContent = step + 1;
-      row.appendChild(num);
-      [...l].forEach((ch, k) => {
-        const b = ch !== "_";
-        const isDigit = ch >= "1" && ch <= "9";
-        const cell = document.createElement("span");
-        cell.dataset.col = k;
-        cell.className = "kp-cell" + (b ? "" : " kp-off") + (isDigit ? " kp-long" : "") +
-          (selRow && st.score.editSel.col === k ? " kp-edit-sel" : "");
-        if (b) cell.style.cssText = "background:" + LANE_COLORS[k] + ";color:" + PAD_TEXT[k] + ";" +
-          (isDigit ? "font-weight:700;box-shadow:inset 0 0 0 2px rgba(255,255,255,.7);" : "");
-        if (isDigit) cell.title = ch + "拍";
-        cell.textContent = ch;
-        if (isDigit && Number(ch) > 1) {
-          const tail = document.createElement("span");
-          tail.className = "kp-tail";
-          tail.dataset.dur = ch;
-          tail.style.background = LANE_COLORS[k];
-          tail.style.setProperty("--dur", ch);
-          cell.appendChild(tail);
-        }
-        row.appendChild(cell);
-      });
-      st.score.rowEls[step] = row;
-      step++;
-      el.view.appendChild(row);
     });
-    sizeLongTails(st);
+    sizeScoreCanvas(st);
   }
 
   function setCursor(st, c) {
@@ -1800,7 +1897,7 @@
     st.score.cursor = c;
     if (!st.score.el) return;
     if (c >= steps.length) {
-      updateBar(st);
+      drawScore(st);
       if (steps.length) st.score.el.msg.textContent = "楽譜おわり";
       return;
     }
@@ -1946,62 +2043,18 @@
     }
   }
 
-  // 行の縦位置は一度だけ測ってキャッシュする（ステップごとに
-  // offsetTop/clientHeight を読むと強制レイアウトでfpsが落ちる）。
-  function rowOffsets(st) {
-    if (st.score._rowOffsets) return st.score._rowOffsets;
-    const rows = st.score.rowEls || [];
-    const offs = new Array(rows.length);
-    for (let i = 0; i < rows.length; i++) offs[i] = rows[i] ? rows[i].offsetTop : 0;
-    st.score._rowOffsets = offs;
-    st.score._rowH = rows[0] ? rows[0].offsetHeight : 30;
-    if (st.score.el) st.score._viewH = st.score.el.view.clientHeight;
-    return offs;
-  }
-  // 現在位置のバーを、現在の行の見た目の位置に合わせる（楽譜欄のスクロールに追従）
-  function updateBar(st) {
-    const el = st.score.el;
-    if (!el || !el.bar) return;
-    const steps = parsedOf(st).steps;
-    const cur = st.score.cursor;
-    if (cur >= steps.length || !(st.score.rowEls || [])[cur]) { el.bar.style.display = "none"; return; }
-    const offs = rowOffsets(st);
-    const h = st.score._rowH || 30;
-    const y = offs[cur] - el.view.scrollTop;
-    const viewH = st.score._viewH || el.view.clientHeight;
-    const visible = y + h > 0 && y < viewH;
-    el.bar.style.display = visible ? "block" : "none";
-    if (!visible) return;
-    el.bar.style.transform = "translateY(" + y + "px)"; // top書き換えより安い
-    // 延長ノーツの行は、バーも拍数ぶん下へ伸ばす
-    const dur = (steps[cur] && steps[cur].dur) || 1;
-    let barH = h;
-    if (dur > 1) {
-      const pitch = (cur + 1 < offs.length) ? offs[cur + 1] - offs[cur] : h;
-      if (pitch > 0) barH = h + (dur - 1) * pitch;
-    }
-    if (el.bar._h !== barH) { el.bar._h = barH; el.bar.style.height = barH + "px"; }
-  }
-  // スクロール中のバー更新はフレームに1回まで
-  function queueUpdateBar(st) {
-    if (st.score._barQueued) return;
-    st.score._barQueued = true;
-    requestAnimationFrame(() => { st.score._barQueued = false; updateBar(st); });
-  }
-
+  // 現在行へオートスクロールしてcanvasを描き直す。行高固定なので
+  // 位置計算は割り算だけ（強制レイアウトなし）。
   function highlightStep(st, i) {
     const el = st.score.el;
     if (!el) return;
     st.score.cursor = i;
-    const row = (st.score.rowEls || [])[i];
-    if (!row) return;
-    if (st.score.auto) { // lite2でも1Hzハイライト時にスクロールする（完全停止しない）
-      // 楽譜欄の中だけをスクロールする（画面全体は動かさない）。
-      // 高速再生では smooth スクロールが常時アニメーションになって重いので
-      // 即時スクロールにする。ゆっくりした追従のときだけ smooth。
-      const offs = rowOffsets(st);
-      const viewH = st.score._viewH || el.view.clientHeight;
-      const top = Math.max(0, offs[i] - (viewH - (st.score._rowH || 30)) / 2);
+    const line = st.score._lineOfStep ? st.score._lineOfStep[i] : undefined;
+    if (line === undefined) { drawScore(st); return; }
+    if (st.score.auto && !st.score.editing) { // 編集中はクリック位置から飛ばない。lite2でも1Hzハイライト時にスクロールする
+      const viewH = el.view.clientHeight || st.score._viewH || 300;
+      const maxTop = Math.max(0, (st.score._lines ? st.score._lines.length : 0) * SCORE_ROW_H - viewH);
+      const top = Math.min(maxTop, Math.max(0, line * SCORE_ROW_H - (viewH - SCORE_ROW_H) / 2));
       const now = performance.now();
       const fast = st.score.playing || (st.score._lastHighlight && now - st.score._lastHighlight < 250);
       st.score._lastHighlight = now;
@@ -2010,7 +2063,7 @@
         else el.view.scrollTo({ top, behavior: "smooth" });
       }
     }
-    updateBar(st);
+    drawScore(st);
   }
 
   // ---------- 軽量描画（再生中の描画間引き） ----------
@@ -2247,7 +2300,7 @@
     st.score.timers.forEach(clearTimeout);
     st.score.timers = [];
     const el = st.score.el;
-    if (el && el.bar) el.bar.style.display = "none";
+    if (el) drawScore(st);
     if (msg && el) el.msg.textContent = msg;
   }
 
@@ -3433,7 +3486,7 @@
       getRelease: () => releaseSec, setRelease,
       liveVoiceCount: () => liveVoices.size,
       releaseHeldKeys, releaseAll,
-      sizeLongTails, playAllScores, stopAllScores, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
+      sizeLongTails, drawScore, scoreGeom, scoreHitTest, SCORE_ROW_H, highlightStep, renderScoreView, playAllScores, stopAllScores, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
       getSets: () => sets, getSharedCanvas: () => sharedCanvas, getLaneRects: () => laneRects, sizeLaneCanvases, drawLaneFrame, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
   };
 })();
