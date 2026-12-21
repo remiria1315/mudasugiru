@@ -146,7 +146,11 @@
   const midiOut = { access: null, output: null, enabled: false, velocity: 100,
     channels: [], deviceName: "", ui: null, ledger: new Map(),
     quantize: 0, quantizeBpm: 0, qAnchor: null,
-    settleMs: 40 }; // quantize: 0=OFF / 拍単位, quantizeBpm: 0=セットBPM追従, settleMs: 形が落ち着くまでの入力待ち
+    settleMs: 40, minNoteMs: 40, minNoteQuantize: true };
+  // quantize: 0=OFF / 拍単位, quantizeBpm: 0=セットBPM追従
+  // settleMs: 形が落ち着くまでの入力待ち
+  // minNoteMs: これ未満しか続かなかった形は送らない（短い中間形・短押しを無視）
+  // minNoteQuantize: クオンタイズON時は最小音長をグリッド長に連動させる
   try {
     const saved = JSON.parse(localStorage.getItem(MIDI_OUT_KEY) || "null");
     if (saved) {
@@ -158,6 +162,9 @@
       midiOut.quantizeBpm = Math.min(400, Math.max(0, Number(saved.quantizeBpm) || 0));
       midiOut.settleMs = saved.settleMs == null ? 40
         : Math.min(200, Math.max(0, Number(saved.settleMs) || 0));
+      midiOut.minNoteMs = saved.minNoteMs == null ? 40
+        : Math.min(1000, Math.max(0, Number(saved.minNoteMs) || 0));
+      midiOut.minNoteQuantize = saved.minNoteQuantize == null ? true : !!saved.minNoteQuantize;
     }
   } catch (e) {}
   function midiChannelOf(i) {
@@ -169,7 +176,8 @@
       velocity: midiOut.velocity, channels: midiOut.channels,
       deviceName: midiOut.deviceName, enabled: midiOut.enabled,
       quantize: midiOut.quantize, quantizeBpm: midiOut.quantizeBpm,
-      settleMs: midiOut.settleMs })); } catch (e) {}
+      settleMs: midiOut.settleMs, minNoteMs: midiOut.minNoteMs,
+      minNoteQuantize: midiOut.minNoteQuantize })); } catch (e) {}
   }
   function midiStatus(msg) { if (midiOut.ui) midiOut.ui.status.textContent = msg; }
   function midiSend(bytes, ts) {
@@ -230,6 +238,29 @@
     const cur = st._midiNotes || new Set();
     return new Set([...target].filter(note => cur.has(note)));
   }
+  // 最小音長: これ未満しか続かなかった形はMIDIへ送らない。
+  // 人間は完全同時にキーを離せないので、_##_ → _#__ → ____ のように
+  // 離す途中で一瞬だけ現れる中間形や、短すぎるタップをDAWに残さないため。
+  // クオンタイズ連動ON時はグリッド長そのものが最小音長になる
+  // （グリッドより短いノーツは無視、というRemiの提案そのまま）。
+  function midiMinNoteMs() {
+    const grid = midiQuantizeGridMs();
+    if (grid && midiOut.minNoteQuantize) return grid;
+    return Math.min(1000, Math.max(0, Number(midiOut.minNoteMs) || 0));
+  }
+  function midiClearCandidate(st) {
+    if (st._midiCandTimer) { clearTimeout(st._midiCandTimer); st._midiCandTimer = null; }
+    st._midiCandidate = null;
+  }
+  function midiFlushCandidate(st) {
+    const cand = st._midiCandidate;
+    if (!cand) return;
+    midiClearCandidate(st);
+    // 離し始めてから生まれた形は、最小音長続いても新規note-onを出さない
+    // （離す途中の形を新しい音として記録しない。offのみへ絞る）
+    midiApplySet(st, cand.releasing ? midiReleaseFilter(st, cand.target) : cand.target,
+      cand.confirmAt);
+  }
   function midiSyncSet(st, semis) {
     const i = sets.indexOf(st);
     if (i < 0) return;
@@ -238,6 +269,7 @@
     if (st._midiSustainTimer) { clearTimeout(st._midiSustainTimer); st._midiSustainTimer = null; }
     const grid = midiQuantizeGridMs();
     if (!midiOut.enabled || !midiOut.output) {
+      midiClearCandidate(st);
       if (st._midiQTimer) { clearTimeout(st._midiQTimer); st._midiQTimer = null; }
       st._midiQPending = null;
       if (st._midiSettleTimer) { clearTimeout(st._midiSettleTimer); st._midiSettleTimer = null; }
@@ -245,127 +277,44 @@
       midiApplySet(st, midiReleaseFilter(st, target));
       return;
     }
-    if (!grid) {
-      // 入力待ち（形の落ち着き待ち）: _##_ のように2キーを少しずらして押すと、
-      // 中間の形（_#__）が先に送られてDAWのステップ入力で2個追加されてしまう。
-      // 最初の変化から settleMs の間は形変化を溜め、最終形の差分だけを
-      // 同一タイムスタンプで一度に送る。クオンタイズON時はそちらが優先。
-      const settle = Math.min(200, Math.max(0, Number(midiOut.settleMs) || 0));
-      if (!settle) {
-        if (st._midiSettleTimer) { clearTimeout(st._midiSettleTimer); st._midiSettleTimer = null; }
-        st._midiSettlePending = null;
-        // 入力待ち0でも離し中の中間形は送らない（offのみ）
-        midiApplySet(st, midiReleaseFilter(st, target));
-        return;
-      }
-      const prevS = st._midiSettlePending;
-      if (prevS) {
-        // 窓は最初の変化から固定（連打で無限に遅れない）。最終形だけ上書きし、
-        // 窓の中で全部離した短押し用に最大の形（peak）も覚えておく。
-        prevS.target = target;
-        // 離し中は同サイズの中間形でpeakを上書きしない（メロディは常に1音）
-        if (target.size > (prevS.peak ? prevS.peak.size : 0) ||
-            (!st._midiReleasing && target.size >= (prevS.peak ? prevS.peak.size : 0))) prevS.peak = target;
-        return;
-      }
-      const deadline = performance.now() + settle;
-      st._midiSettlePending = { target, peak: target.size ? target : null, deadline };
-      st._midiSettleTimer = setTimeout(() => {
-        st._midiSettleTimer = null;
-        const pend = st._midiSettlePending;
-        st._midiSettlePending = null;
-        if (!pend) return;
-        // 窓の中で押して全部離した短押しは、最大の形を鳴らしてから止める
-        // （ステップ入力に1個だけ残り、鳴りっぱなしにもならない）
-        // 離し中の中間形は送らない: 既に鳴っていればoffのみへ絞り、
-        // まだ送っていない（窓の中で離し始めた）場合は最大の形を送ってから
-        // 中間形との差分をoffする。
-        const cur = st._midiNotes || new Set();
-        let shape, after = null;
-        if (pend.target.size && st._midiReleasing && cur.size) {
-          shape = midiReleaseFilter(st, pend.target);
-        } else if (pend.target.size && st._midiReleasing && pend.peak &&
-                   pend.peak.size >= pend.target.size) {
-          shape = pend.peak;
-          after = new Set([...pend.target].filter(note => shape.has(note)));
-        } else if (pend.target.size) {
-          shape = pend.target;
-        } else {
-          shape = (!cur.size && pend.peak) ? pend.peak : pend.target;
-          if (shape.size) after = new Set();
-        }
-        midiApplySet(st, shape, pend.deadline);
-        if (after) {
-          st._midiSettlePending = { target: after, peak: null,
-            deadline: pend.deadline + Math.max(30, settle) };
-          st._midiSettleTimer = setTimeout(() => {
-            st._midiSettleTimer = null;
-            const p2 = st._midiSettlePending;
-            st._midiSettlePending = null;
-            if (p2) midiApplySet(st, midiReleaseFilter(st, p2.target), p2.deadline);
-          }, Math.max(30, settle));
-        }
-      }, settle);
+    const now = performance.now();
+    // 確定時刻を過ぎた候補は、形が変わる前に確定させる
+    // （最小音長ちょうど押して離した場合に取りこぼさない）
+    if (st._midiCandidate && st._midiCandidate.confirmAt <= now) midiFlushCandidate(st);
+    const cur = st._midiNotes || new Set();
+    const sameAsSent = target.size === cur.size && [...target].every(n => cur.has(n));
+    if (sameAsSent) { midiClearCandidate(st); return; }
+    if (st._midiCandidate && st._midiCandidate.target.size === target.size &&
+        [...target].every(n => st._midiCandidate.target.has(n))) return; // 同じ形の継続
+    midiClearCandidate(st);
+    const settle = Math.min(200, Math.max(0, Number(midiOut.settleMs) || 0));
+    // 新規note-onを含む形は「入力待ち」と「最小音長」の長い方だけ続いたら確定。
+    // 途中で形が変わったら候補は捨てられるので、短い中間形・短押しは送られない。
+    // offだけの形（離鍵）は入力待ちで確定し、音の切れを遅らせすぎない。
+    const offOnly = [...target].every(n => cur.has(n));
+    const wait = offOnly ? settle : Math.max(settle, midiMinNoteMs());
+    if (!wait && !grid) {
+      midiApplySet(st, midiReleaseFilter(st, target));
       return;
     }
-    // クオンタイズが優先: 入力待ちの溜めは破棄する
-    if (st._midiSettleTimer) { clearTimeout(st._midiSettleTimer); st._midiSettleTimer = null; }
-    st._midiSettlePending = null;
-    const now = performance.now();
-    if (midiOut.qAnchor === null) midiOut.qAnchor = now;
-    // 境界が近すぎる（グリッドの25%未満）ときは次の境界へ送り、ずれた押下を拾う
-    let boundary = midiOut.qAnchor + Math.ceil((now - midiOut.qAnchor) / grid) * grid;
-    if (boundary - now < grid * 0.25) boundary += grid;
-    // 最小音長1グリッド: 鳴り始めた直後の離鍵は次の境界まで待つ
-    if (!target.size && st._midiNotes && st._midiNotes.size && st._midiOnAt &&
-        boundary < st._midiOnAt + grid) boundary = st._midiOnAt + grid;
-    const prev = st._midiQPending;
-    // 離し中は最大の形（peak）を保持する。中間形で上書きすると余計なノーツになる
-    const keepPeak = prev && prev.peak && (st._midiReleasing || !target.size) &&
-      prev.peak.size >= target.size ? prev.peak : null;
-    st._midiQPending = { target, boundary,
-      peak: keepPeak || (target.size ? target
-        : (prev && prev.peak && prev.boundary === boundary ? prev.peak : null)) };
-    if (st._midiQTimer && st._midiQAt === boundary) return;
-    if (st._midiQTimer) clearTimeout(st._midiQTimer);
-    st._midiQAt = boundary;
-    st._midiQTimer = setTimeout(() => {
-      st._midiQTimer = null;
-      const pend = st._midiQPending;
-      st._midiQPending = null;
-      if (!pend) return;
-      // 境界前に全部離しても、溜めていた形を1グリッドだけ鳴らす。
-      // 離し中の中間形は送らない（既に鳴っていればoffのみ、未送信なら
-      // 最大の形を送ってから中間形との差分をoffする）。
-      const cur = st._midiNotes || new Set();
-      let shape, after = null;
-      if (pend.target.size && st._midiReleasing && cur.size) {
-        shape = midiReleaseFilter(st, pend.target);
-      } else if (pend.target.size && st._midiReleasing && pend.peak &&
-                 pend.peak.size >= pend.target.size) {
-        shape = pend.peak;
-        after = new Set([...pend.target].filter(note => shape.has(note)));
-      } else if (pend.target.size) {
-        shape = pend.target;
-      } else {
-        shape = pend.peak || pend.target;
-        if (shape.size) after = new Set();
-      }
-      midiApplySet(st, shape, pend.boundary);
-      if (after) {
-        st._midiQAt = pend.boundary + grid;
-        st._midiQPending = { target: after, boundary: pend.boundary + grid, peak: null };
-        st._midiQTimer = setTimeout(() => {
-          st._midiQTimer = null;
-          const p2 = st._midiQPending; st._midiQPending = null;
-          if (p2) midiApplySet(st, midiReleaseFilter(st, p2.target), p2.boundary);
-        }, Math.max(0, pend.boundary + grid - performance.now()));
-      }
-    }, Math.max(0, boundary - now));
+    let confirmAt = now + wait;
+    if (grid) {
+      if (midiOut.qAnchor === null) midiOut.qAnchor = now;
+      // 最小音長続いたうえで、次のグリッド境界に揃えて送る（遅延は1〜2グリッド）
+      confirmAt = midiOut.qAnchor +
+        Math.ceil((confirmAt - midiOut.qAnchor) / grid) * grid;
+      if (confirmAt <= now) confirmAt += grid;
+    }
+    st._midiCandidate = { target, since: now, confirmAt, releasing: !!st._midiReleasing };
+    st._midiCandTimer = setTimeout(() => {
+      st._midiCandTimer = null;
+      midiFlushCandidate(st);
+    }, Math.max(0, confirmAt - now));
   }
   function midiCancelQuantize() {
     midiOut.qAnchor = null;
     sets.forEach(st => {
+      midiClearCandidate(st);
       if (st._midiQTimer) { clearTimeout(st._midiQTimer); st._midiQTimer = null; }
       st._midiQPending = null;
       if (st._midiSettleTimer) { clearTimeout(st._midiSettleTimer); st._midiSettleTimer = null; }
@@ -572,20 +521,41 @@
       "_##_ のような2キー押しで中間の形がDAWのステップ入力に残るのを防ぎます。0で無効";
     settleL.appendChild(settleInp);
     settleL.appendChild(document.createTextNode(" ms"));
+    const minNoteL = document.createElement("label");
+    minNoteL.appendChild(document.createTextNode("最小音長 "));
+    const minNoteInp = document.createElement("input");
+    minNoteInp.type = "number"; minNoteInp.min = 0; minNoteInp.max = 1000; minNoteInp.step = 5;
+    minNoteInp.style.cssText = "width:60px;";
+    minNoteInp.value = midiOut.minNoteMs;
+    minNoteInp.title = "これ未満しか続かなかった形は送りません（ms）。" +
+      "離す途中で一瞬だけ現れる中間形や短すぎるタップをDAWに残さないため。" +
+      "代わりに最大その分だけ送信が遅れます。0で無効（入力待ち分は除く）";
+    minNoteL.appendChild(minNoteInp);
+    minNoteL.appendChild(document.createTextNode(" ms"));
+    const minNoteQL = document.createElement("label");
+    const minNoteQCb = document.createElement("input");
+    minNoteQCb.type = "checkbox";
+    minNoteQCb.checked = midiOut.minNoteQuantize;
+    minNoteQCb.title = "クオンタイズON時は最小音長をグリッド長に連動させます" +
+      "（グリッドより短いノーツは無視。送信遅延は1〜2グリッド）";
+    minNoteQL.appendChild(minNoteQCb);
+    minNoteQL.appendChild(document.createTextNode("クオンタイズ連動"));
     const qNote = document.createElement("span");
     qNote.className = "kp-ink";
     qNote.style.cssText = "font-size:12px;";
-    qNote.textContent = "手弾きのみ・クオンタイズ時は最大1グリッド遅延";
+    qNote.textContent = "手弾きのみ・最小音長未満の形は無視（その分遅延）";
     qRow.appendChild(qL);
     qRow.appendChild(qBpmL);
     qRow.appendChild(settleL);
+    qRow.appendChild(minNoteL);
+    qRow.appendChild(minNoteQL);
     qRow.appendChild(qNote);
     box.appendChild(row);
     box.appendChild(qRow);
     box.appendChild(chanRow);
     box.appendChild(status);
     anchor.parentNode.insertBefore(box, anchor);
-    midiOut.ui = { box, enableCb, deviceSel, velSlider, velText, status, chanRow, numSetsInp, qSel, qBpmInp, settleInp };
+    midiOut.ui = { box, enableCb, deviceSel, velSlider, velText, status, chanRow, numSetsInp, qSel, qBpmInp, settleInp, minNoteInp, minNoteQCb };
     enableCb.addEventListener("change", async () => {
       midiOut.enabled = enableCb.checked;
       saveMidiOut();
@@ -627,6 +597,17 @@
       midiPanic(); // 溜まっている形と鳴っている音を切ってから切り替える
       midiOut.settleMs = Math.min(200, Math.max(0, Number(settleInp.value) || 0));
       settleInp.value = midiOut.settleMs;
+      saveMidiOut();
+    });
+    minNoteInp.addEventListener("change", () => {
+      midiPanic();
+      midiOut.minNoteMs = Math.min(1000, Math.max(0, Number(minNoteInp.value) || 0));
+      minNoteInp.value = midiOut.minNoteMs;
+      saveMidiOut();
+    });
+    minNoteQCb.addEventListener("change", () => {
+      midiPanic();
+      midiOut.minNoteQuantize = minNoteQCb.checked;
       saveMidiOut();
     });
     renderMidiChannels();
@@ -4043,11 +4024,15 @@
     midiOut.quantizeBpm = 0;
     midiOut.qAnchor = null;
     midiOut.settleMs = 40;
+    midiOut.minNoteMs = 40;
+    midiOut.minNoteQuantize = true;
     if (midiOut.ui) {
       midiOut.ui.velSlider.value = 100;
       midiOut.ui.velText.textContent = "ベロシティ 100";
       if (midiOut.ui.qSel) midiOut.ui.qSel.value = "0";
       if (midiOut.ui.settleInp) midiOut.ui.settleInp.value = 40;
+      if (midiOut.ui.minNoteInp) midiOut.ui.minNoteInp.value = 40;
+      if (midiOut.ui.minNoteQCb) midiOut.ui.minNoteQCb.checked = true;
       if (midiOut.ui.qBpmInp) midiOut.ui.qBpmInp.value =
         Math.min(400, Math.max(20, Number(sets[0] && sets[0].score && sets[0].score.bpm) || 120));
     }
@@ -4312,7 +4297,7 @@
       releaseHeldKeys, releaseAll,
       sizeLongTails, drawScore, scoreGeom, scoreHitTest, SCORE_ROW_H, highlightStep, renderScoreView, playAllScores, stopAllScores, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
       animateScores, playbackFracStep, scoreLinePos, scoreDispStep, noteFrameTime, getPlayback: () => playback,
-      midiOut, midiSyncSet, midiPanic, midiSchedule, midiQuantizeGridMs, midiCancelQuantize, connectMidiOut, refreshMidiDevices, midiChannelOf,
+      midiOut, midiSyncSet, midiPanic, midiSchedule, midiQuantizeGridMs, midiMinNoteMs, midiCancelQuantize, connectMidiOut, refreshMidiDevices, midiChannelOf,
       getSets: () => sets, resetSettingsToDefaults, buildLayout, getSharedCanvas: () => sharedCanvas, getLaneRects: () => laneRects, sizeLaneCanvases, drawLaneFrame, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
   };
 })();
