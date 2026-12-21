@@ -257,7 +257,7 @@
       }
     };
   }
-  // 例のあれ（Never Gonna Give You Up サビ、Cメジャー、BPM113）。
+  // Never Gonna Give You Up（サビ、Cメジャー、BPM113）。旧名「例のあれ」。
   // 左コード Fmaj7-G7-Em7-Am7（2拍ずつ）、右メロディ。全48ステップ。
   const RICK_CHORD = [
     "__22", "____", "2_22", "____", "22_2", "____", "_222", "____", "====",
@@ -275,9 +275,11 @@
     "#_#_", "_##_", "#__#", "_##_", "#_##", "###_", "#__#", "_22_", "====",
     "#_#_", "_##_", "#__#", "_##_", "_#_#", "###_", "#_#_", "2__2"
   ].join("\n");
+  const RICK_NAME = "Never Gonna Give You Up";
+  const RICK_OLD_NAME = "例のあれ";
   function rickEntry() {
     return {
-      name: "例のあれ",
+      name: RICK_NAME,
       savedAt: 0,
       data: {
         numSets: 2,
@@ -297,7 +299,7 @@
   function markSeeded(names) {
     try { localStorage.setItem(SCORE_SEEDED_KEY, JSON.stringify(names)); } catch (e) {}
   }
-  // ストア未作成時はデフォルト（きらきら星・例のあれ）を入れる。
+  // ストア未作成時はデフォルト（きらきら星・Never Gonna Give You Up）を入れる。
   // 既存ストアには未投入のデフォルトだけ追加する。投入済みフラグがある
   // 名前は、ユーザーが消していても復活させない。同名のユーザー譜面は上書きしない。
   function loadScoreStore() {
@@ -331,15 +333,31 @@
           migrated = true;
         }
       });
-      // 例のあれが未投入なら既存ストアへ追加する（同名があれば上書きしない）。
-      // 投入済みフラグを立てるので、後で消しても復活しない。
+      // Never Gonna Give You Up（旧名「例のあれ」）の移行と追加。
+      // 未編集の旧名エントリは新名へ改名する。新名のエントリが既にある場合や
+      // 旧名エントリが編集済みの場合は上書きせず、そのまま残す。
+      // 投入済みフラグ（旧名・新名どちらでも）は消した譜面を復活させない。
       const seeded = seededNames();
-      if (!seeded.includes("例のあれ")) {
-        if (!list.some(e => e.name === "例のあれ")) {
-          list.push(rickEntry());
-          migrated = true;
-        }
-        markSeeded(seeded.concat("例のあれ"));
+      const wasSeeded = seeded.includes(RICK_OLD_NAME) || seeded.includes(RICK_NAME);
+      const oldEntry = list.find(e => e.name === RICK_OLD_NAME);
+      const hasNew = list.some(e => e.name === RICK_NAME);
+      const oldSets = oldEntry && oldEntry.data && Array.isArray(oldEntry.data.sets) ? oldEntry.data.sets : null;
+      const oldUnmodified = !!oldSets && oldSets.length === 2 &&
+        oldSets[0] && typeof oldSets[0].score === "string" && oldSets[0].score.trim() === RICK_CHORD && oldSets[0].chord === true &&
+        oldSets[1] && typeof oldSets[1].score === "string" && oldSets[1].score.trim() === RICK_MELODY && oldSets[1].chord === false;
+      if (oldEntry && oldUnmodified && !hasNew) {
+        oldEntry.name = RICK_NAME;
+        migrated = true;
+      } else if (!oldEntry && !hasNew && !wasSeeded) {
+        list.push(rickEntry());
+        migrated = true;
+      } else if (oldEntry && !oldUnmodified && !hasNew && !wasSeeded) {
+        // 投入前にユーザーが作った同名譜面。触らずに、正式名のプリセットを別に足す。
+        list.push(rickEntry());
+        migrated = true;
+      }
+      if (!seeded.includes(RICK_NAME) || seeded.includes(RICK_OLD_NAME)) {
+        markSeeded(seeded.filter(n => n !== RICK_OLD_NAME && n !== RICK_NAME).concat(RICK_NAME));
       }
       if (migrated) {
         try { localStorage.setItem(SCORE_STORE_KEY, JSON.stringify(list)); } catch (e) {}
@@ -738,7 +756,7 @@
   // 短く押しすぎても、ゲインが急に切れてプチッと鳴らない。
   const MIN_NOTE_SEC = 0.04;
   // 鳴っている全ボイスの台帳。どの経路で作られた音も、ここに載っていれば
-  // releaseAll（フォーカス喪失・モード終了）で必ず止められる。
+  // releaseAll（モード終了）で必ず止められる。
   const liveVoices = new Set();
   function registerVoice(v) {
     liveVoices.add(v);
@@ -873,6 +891,20 @@
     update(st);
     followCheck(false); // 余分なキーを離して形が合った場合も進める
     laneOnChange(st, k, false);
+  }
+
+  // フォーカス喪失時: 押しっぱなし状態だけ解放し、音は止めない。
+  // 延長ノーツ・自動再生は鳴り続け、押していた音も通常のリリースで余韻を残す。
+  // （keyup が届かないままキーが張り付くのを防ぐため）
+  function releaseHeldKeys() {
+    sets.forEach(st => {
+      const wasHeld = st.held.some(Boolean);
+      st.laneBlocks.forEach((_, k) => laneOnChange(st, k, false));
+      st.held = [false, false, false, false];
+      if (st.el) st.el.querySelectorAll(".kp-pk").forEach(b => { b.style.transform = ""; });
+      show(st);
+      if (wasHeld) stopNote(st); // 強制停止ではなく通常リリース（延長中なら鳴り切る）
+    });
   }
 
   function releaseAll() {
@@ -1810,7 +1842,7 @@
   }
   $("kp-numSets").addEventListener("input", onNumSetsInput);
   $("kp-numSets").addEventListener("change", onNumSetsInput);
-  window.addEventListener("blur", () => releaseAll());
+  window.addEventListener("blur", () => releaseHeldKeys());
   $("kp-saveBtn").addEventListener("click", saveSettings);
   $("kp-loadBtn").addEventListener("click", () => loadSettings(false));
 
@@ -1855,6 +1887,7 @@
       getVolume: () => volumePct, setVolume,
       getRelease: () => releaseSec, setRelease,
       liveVoiceCount: () => liveVoices.size,
+      releaseHeldKeys, releaseAll,
       sizeLongTails, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
       getSets: () => sets },
   };
