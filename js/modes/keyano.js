@@ -305,6 +305,7 @@
     label.style.cssText = "font-weight:500;";
     label.title = "loopMIDI等の仮想ポートへ演奏を送ります。DAW側ではそのポートがMIDI入力になります";
     const enableL = document.createElement("label");
+    enableL.className = "kp-midi-enable";
     const enableCb = document.createElement("input");
     enableCb.type = "checkbox";
     enableCb.checked = midiOut.enabled;
@@ -316,6 +317,7 @@
     connectBtn.type = "button";
     connectBtn.textContent = "接続 / 更新";
     const velL = document.createElement("label");
+    velL.className = "kp-midi-vel";
     const velSlider = document.createElement("input");
     velSlider.type = "range"; velSlider.min = 1; velSlider.max = 127; velSlider.step = 1;
     velSlider.value = midiOut.velocity;
@@ -326,15 +328,17 @@
     velL.appendChild(velSlider);
     const panicBtn = document.createElement("button");
     panicBtn.type = "button";
+    panicBtn.className = "kp-midi-panic";
     panicBtn.textContent = "全音停止";
     panicBtn.title = "All Notes Off を送って鳴りっぱなしを止めます";
     const status = document.createElement("span");
-    status.className = "kp-ink";
+    status.className = "kp-ink kp-midi-status";
     status.style.cssText = "font-size:12px;";
     status.textContent = navigator.requestMIDIAccess
       ? "「接続 / 更新」で出力デバイスを選んでください（loopMIDIのポート推奨）"
       : "Web MIDI非対応ブラウザです（Chrome / Edgeで開いてください）";
     const chanRow = document.createElement("div");
+    chanRow.className = "kp-midi-chan";
     chanRow.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;";
     row.appendChild(label);
     row.appendChild(enableL);
@@ -1203,6 +1207,7 @@
       box.className = "kp-card";
       box.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px;border:0.5px solid var(--border);border-radius:12px;width:340px;max-width:100%;box-sizing:border-box;";
       const head = document.createElement("div");
+      head.className = "kp-set-head";
       head.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;";
       head.innerHTML = "<div class='kp-ink' style='font-size:15px;font-weight:500;'>セット " + (s + 1) + "</div>";
       const sel = document.createElement("select");
@@ -1607,6 +1612,13 @@
     if (!active) return;
     const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
     if (tag === "input" || tag === "textarea" || tag === "select") return;
+    // Ctrl+Shift+I でMIDI出力専用モード切替（#piano <-> #piano&midiout）
+    if (e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "i") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      location.hash = parseMidiOutMode() ? "#piano" : "#piano&midiout";
+      return;
+    }
     // Ctrl+M で mini 切替（#piano <-> #piano&mini）。入力欄では効かせない（上の判定）
     if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "m") {
       e.preventDefault();
@@ -1683,7 +1695,7 @@
       if (!v) return;
       const top = v.getBoundingClientRect().top - pr.top;
       // miniでは下部バーが無いので画面下まで伸ばす
-      const gap = document.body.classList.contains("kp-mini") ? 8 : SCORE_BOTTOM_GAP;
+      const gap = (document.body.classList.contains("kp-mini") || document.body.classList.contains("kp-midiout-mode")) ? 8 : SCORE_BOTTOM_GAP;
       const h = Math.max(120, Math.floor(panel.clientHeight - top - gap));
       v.style.height = h + "px";
       st.score._viewH = h;
@@ -3755,10 +3767,26 @@
     if (tokens.includes("mini")) return true;
     try { return new URLSearchParams(location.search).has("mini"); } catch (_) { return false; }
   }
+  function parseMidiOutMode() {
+    const tokens = (location.hash || "").slice(1).split(/[&,]/).map(t => t.trim().toLowerCase());
+    return tokens.includes("midiout");
+  }
   let mini = false;
+  let midiOutMode = false;
   function applyMini() {
-    mini = active && parseMini();
-    document.body.classList.toggle("kp-mini", mini);
+    midiOutMode = active && parseMidiOutMode();
+    mini = active && !midiOutMode && parseMini();
+    // 出力モードはminiのコンパクト配置を土台に、差分だけ上書きする
+    document.body.classList.toggle("kp-mini", mini || midiOutMode);
+    document.body.classList.toggle("kp-midiout-mode", midiOutMode);
+    if (midiOutMode && (midiOut.deviceName || midiOut.output)) {
+      // デバイス選択済みなら出力モードでは自動で有効化する
+      midiOut.enabled = true;
+      if (midiOut.ui) midiOut.ui.enableCb.checked = true;
+      saveMidiOut();
+      if (!midiOut.access) connectMidiOut();
+      else refreshMidiDevices();
+    }
     if (active) {
       requestAnimationFrame(() => { sizeLaneCanvases(); sizeScoreViews(); });
     }
@@ -3801,6 +3829,22 @@
       "body.kp-mini .kp-score textarea { display:none !important; }",
       "body.kp-mini .kp-score-wrap { flex:1 1 auto !important; min-height:0 !important; }",
       "body.kp-mini .kp-view { height:100% !important; min-height:0 !important; }",
+    ].join("\n");
+    document.head.appendChild(style);
+  })();
+  (function injectMidiOutCss() {
+    const style = document.createElement("style");
+    style.id = "kp-midiout-css";
+    style.textContent = [
+      // 出力専用: コード（スケール/メロディ・和音）・トランスポーズ・譜面・ロールだけ。
+      // 譜面ストア・音量・編集・MIDIインポート等の余計なものは全部隠す
+      "body.kp-midiout-mode .kp-store { display:none !important; }",
+      "body.kp-midiout-mode .kp-midiout { display:flex !important; flex:none !important; }",
+      // MIDIデバイス選択だけ最小限残す（有効/ベロシティ/チャンネル/全音停止は隠す）
+      "body.kp-midiout-mode .kp-midi-enable, body.kp-midiout-mode .kp-midi-vel, body.kp-midiout-mode .kp-midi-panic, body.kp-midiout-mode .kp-midi-chan { display:none !important; }",
+      // カードはセットヘッダー（スケール・移調・メロディ/和音）と譜面だけ
+      "body.kp-midiout-mode .kp-card > .kp-set-head { display:flex !important; flex:none !important; padding:2px 0 !important; }",
+      "body.kp-midiout-mode .kp-score-head, body.kp-midiout-mode .kp-editor-bar { display:none !important; }",
     ].join("\n");
     document.head.appendChild(style);
   })();
@@ -3861,7 +3905,7 @@
       if (cw) cw.style.display = "";
     },
     frame() {},
-    _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, parseMini, applyMini, isMini: () => mini,
+    _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, parseMini, applyMini, isMini: () => mini, parseMidiOutMode, isMidiOutMode: () => midiOutMode,
       beatState: () => ({ latched: beatLatched, latchedCursor: beatLatchedCursor, queued: beatQueuedCursor, timer: beatTimer !== null }),
       getVolume: () => volumePct, setVolume,
       getLite: () => ({ forced: liteForced, level: liteLevel }), setLiteForced, initialLiteLevel, getWorkerCount: () => playback ? playback.targets.filter(t => t.worker).length : 0, workerSrc: SET_WORKER_SRC,

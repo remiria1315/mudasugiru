@@ -2650,7 +2650,8 @@ let SIM_W = 500;
 
         // URLの#を現在のモードに合わせる（例: #piano）。#piano&mini の mini は保持する
         let hashName = modeHashName(simMode);
-        if (hashName === 'piano' && /(?:^|[&,])mini(?:$|[&,])/.test(location.hash.slice(1))) hashName += '&mini';
+        if (hashName === 'piano' && /(?:^|[&,])midiout(?:$|[&,])/.test(location.hash.slice(1))) hashName += '&midiout';
+        else if (hashName === 'piano' && /(?:^|[&,])mini(?:$|[&,])/.test(location.hash.slice(1))) hashName += '&mini';
         if (hashName && location.hash !== '#' + hashName) {
           try { history.replaceState(null, '', '#' + hashName); } catch (e) {}
         }
