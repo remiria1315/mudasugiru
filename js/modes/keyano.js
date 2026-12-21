@@ -2239,10 +2239,12 @@
     const view = document.createElement("div");
     view.className = "kp-lane-view";
     view.style.cssText = "display:flex;width:480px;max-width:100%;flex-direction:column;gap:6px;";
-    const kb = document.createElement("canvas");
+    // 任天堂DS方式: セットごとにcanvasは持たず、場所だけ確保するプレースホルダ。
+    // 描画は全セットに伸ばした共有canvas1枚が各領域へ行う。
+    const kb = document.createElement("div");
     kb.className = "kp-lane-kb";
     kb.style.cssText = "width:100%;height:84px;display:block;border-radius:6px;";
-    const cv = document.createElement("canvas");
+    const cv = document.createElement("div");
     cv.className = "kp-lane-cv";
     cv.style.cssText = "width:100%;height:340px;display:block;border-radius:8px;background:#121317;";
     const pads = document.createElement("div");
@@ -2268,27 +2270,78 @@
   }
 
   const laneDpr = () => Math.min(1.5, window.devicePixelRatio || 1);
-  function sizeLaneCanvases() {
-    const dpr = laneDpr();
-    const canvases = [];
-    sets.forEach(st => { if (st.lane) canvases.push(st.lane.kb, st.lane.cv); });
-    canvases.forEach(c => {
-      if (!c) return;
-      const r = c.getBoundingClientRect();
-      if (!r.width || !r.height) return;
-      if (c.width !== Math.round(r.width * dpr) || c.height !== Math.round(r.height * dpr)) {
-        c.width = Math.round(r.width * dpr);
-        c.height = Math.round(r.height * dpr);
-        c._kbSig = null;
-      }
-    });
+  // 共有canvas1枚を #kp-sets 全体に伸ばし、各セットの鍵盤/ロール領域だけに描く。
+  // セット間の隙間は描かない（透明）ので下のUIがそのまま見える。
+  let sharedCanvas = null;
+  let laneRects = []; // sets と同じ並び: { kb:{x,y,w,h}, cv:{x,y,w,h} }
+  let laneResizeObs = null;
+  function ensureSharedCanvas() {
+    const wrap = $("kp-sets");
+    if (!wrap) return null;
+    if (!sharedCanvas) {
+      sharedCanvas = document.createElement("canvas");
+      sharedCanvas.className = "kp-shared-canvas";
+      sharedCanvas.style.cssText = "position:absolute;left:0;top:0;pointer-events:none;z-index:5;";
+    }
+    if (!wrap.contains(sharedCanvas)) wrap.appendChild(sharedCanvas); // buildSetsのinnerHTML=""で外れるので毎回確認
+    if (typeof ResizeObserver !== "undefined" && !laneResizeObs) {
+      laneResizeObs = new ResizeObserver(() => { if (active) sizeLaneCanvases(); });
+      laneResizeObs.observe(wrap);
+    }
+    return wrap;
   }
-
-  function ctxOf(c) {
+  // レイアウトが変わったときだけ測る（毎フレームは測らない）。
+  // 折り返し・mini横スクロールでも、スクロール内容座標で矩形を持つ。
+  function sizeLaneCanvases() {
+    const wrap = ensureSharedCanvas();
+    if (!wrap || !sharedCanvas) return;
     const dpr = laneDpr();
-    const ctx2 = c.getContext("2d");
-    ctx2.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return { ctx: ctx2, w: c.width / dpr, h: c.height / dpr };
+    const W = Math.max(wrap.scrollWidth || 0, wrap.clientWidth || 0);
+    const H = Math.max(wrap.scrollHeight || 0, wrap.clientHeight || 0);
+    let changed = false;
+    if (W && H && (sharedCanvas.width !== Math.round(W * dpr) || sharedCanvas.height !== Math.round(H * dpr))) {
+      sharedCanvas.width = Math.round(W * dpr);
+      sharedCanvas.height = Math.round(H * dpr);
+      sharedCanvas.style.width = W + "px";
+      sharedCanvas.style.height = H + "px";
+      changed = true;
+    }
+    const wr = wrap.getBoundingClientRect();
+    const rectOf = el => {
+      if (!el) return { x: 0, y: 0, w: 0, h: 0 };
+      const r = el.getBoundingClientRect();
+      return {
+        x: r.left - wr.left + (wrap.scrollLeft || 0),
+        y: r.top - wr.top + (wrap.scrollTop || 0),
+        w: r.width, h: r.height
+      };
+    };
+    const next = sets.map(st => st.lane
+      ? { kb: rectOf(st.lane.kb), cv: rectOf(st.lane.cv) }
+      : { kb: { x: 0, y: 0, w: 0, h: 0 }, cv: { x: 0, y: 0, w: 0, h: 0 } });
+    const same = JSON.stringify(next) === JSON.stringify(laneRects);
+    laneRects = next;
+    if (changed || !same) {
+      // 矩形が動いたら隙間に残った旧ピクセルを消して全部描き直す
+      const g = sharedCanvas.getContext("2d");
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, sharedCanvas.width, sharedCanvas.height);
+      sets.forEach(st => { st._kbSig = null; st._laneWasBusy = true; });
+    }
+  }
+  // 領域矩形へ原点を移し、その矩形でクリップした描画コンテキストを返す
+  function regionCtx(rect, radius) {
+    if (!sharedCanvas || !rect || !rect.w || !rect.h) return null;
+    const dpr = laneDpr();
+    const g = sharedCanvas.getContext("2d");
+    g.save();
+    g.setTransform(dpr, 0, 0, dpr, rect.x * dpr, rect.y * dpr);
+    g.beginPath();
+    if (g.roundRect) g.roundRect(0, 0, rect.w, rect.h, radius || 0);
+    else g.rect(0, 0, rect.w, rect.h);
+    g.clip();
+    g.clearRect(0, 0, rect.w, rect.h);
+    return { ctx: g, w: rect.w, h: rect.h };
   }
 
   function keyCenterX(midi, ww) {
@@ -2298,11 +2351,10 @@
     return (o * 7 + BLACK_LEFT[pc] + 1) * ww;
   }
 
-  function drawLaneKeyboard(st) {
-    const c = st.lane && st.lane.kb;
-    if (!c || !c.width) return;
-    const { ctx: g, w, h } = ctxOf(c);
-    g.clearRect(0, 0, w, h);
+  function drawLaneKeyboard(st, rect) {
+    const rc = regionCtx(rect, 6);
+    if (!rc) return;
+    const { ctx: g, w, h } = rc;
     const ww = w / KB_WHITE;
     const kH = h - 14;
     const bw = ww * 0.62;
@@ -2338,13 +2390,15 @@
         }
       });
     }
+    g.restore();
   }
 
-  function drawLanes(st, now) {
-    const c = st.lane && st.lane.cv;
-    if (!c || !c.width) return;
-    const { ctx: g, w, h } = ctxOf(c);
-    g.clearRect(0, 0, w, h);
+  function drawLanes(st, now, rect) {
+    const rc = regionCtx(rect, 8);
+    if (!rc) return;
+    const { ctx: g, w, h } = rc;
+    g.fillStyle = "#121317";
+    g.fillRect(0, 0, w, h);
     const laneW = w / 4;
     const pps = h / 2.6;
     for (let k = 0; k < 4; k++) {
@@ -2368,29 +2422,43 @@
         g.fill();
       });
     }
+    g.restore();
   }
 
   let lastRollMs = 0;
+  let fpsCount = 0, fpsLastMs = 0;
   function drawLaneFrame() {
     if (!active) return;
     const nowMs = performance.now();
     noteFrameTime(nowMs);
+    // canvasのfps表示: この単一rAFループの実フレーム数を出す（0のままにしない）
+    fpsCount++;
+    if (!fpsLastMs) fpsLastMs = nowMs;
+    if (nowMs - fpsLastMs >= 500) {
+      const fpsEl = document.getElementById("stat-fps");
+      if (fpsEl) fpsEl.textContent = Math.round(fpsCount * 1000 / (nowMs - fpsLastMs));
+      fpsCount = 0;
+      fpsLastMs = nowMs;
+    }
     const now = nowMs / 1000;
-    // 軽量描画中はロールcanvasの再描画を間引く（多セット×大canvasが一番重い）
+    if (!sharedCanvas || laneRects.length !== sets.length) sizeLaneCanvases();
+    // 軽量描画中はロール再描画を間引く
     const rollInterval = playback ? (liteLevel >= 2 ? 250 : liteLevel === 1 ? 66 : 0) : 0;
     const rollDue = !rollInterval || nowMs - lastRollMs >= rollInterval;
     if (rollDue) lastRollMs = nowMs;
-    sets.forEach(st => {
+    sets.forEach((st, i) => {
+      const rects = laneRects[i];
+      if (!rects) return;
       // 鍵盤は押下状態が変わったときだけ描き直す（自動再生中は静止画）
       const kbSig = st.held.join("") + "|" + st.scale + "|" + st.transpose + "|" + (st.chord ? 1 : 0);
-      if (st.lane && st.lane.kb._kbSig !== kbSig) {
-        st.lane.kb._kbSig = kbSig;
-        drawLaneKeyboard(st);
+      if (st._kbSig !== kbSig && rects.kb.w) {
+        st._kbSig = kbSig;
+        drawLaneKeyboard(st, rects.kb);
       }
       // ロールはブロックがある間だけ。空になったら1回だけ消して止まる
       const hasBlocks = st.laneBlocks.some(a => a.length);
       if (rollDue && (hasBlocks || st._laneWasBusy)) {
-        drawLanes(st, now);
+        drawLanes(st, now, rects.cv);
         st._laneWasBusy = st.laneBlocks.some(a => a.length);
       }
     });
@@ -3149,7 +3217,7 @@
     style.id = "kp-mini-css";
     style.textContent = [
       // セットが多いときは折り返して並べる（形式はセット数によらず同じ）
-      "#kp-sets { display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:16px; overflow-x:auto; max-width:100%; box-sizing:border-box; }",
+      "#kp-sets { position:relative; display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:16px; overflow-x:auto; max-width:100%; box-sizing:border-box; }",
       // 下部の反転/揺らす/リセット等の共通フッターも隠す
       "body.kp-mini #top-header, body.kp-mini #btn-ui-restore, body.kp-mini #toolbox-footer { display:none !important; }",
       // ルートはスクロールさせず、画面高(100dvh)にぴったり収める
@@ -3248,6 +3316,6 @@
       liveVoiceCount: () => liveVoices.size,
       releaseHeldKeys, releaseAll,
       sizeLongTails, playAllScores, stopAllScores, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
-      getSets: () => sets, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
+      getSets: () => sets, getSharedCanvas: () => sharedCanvas, getLaneRects: () => laneRects, sizeLaneCanvases, drawLaneFrame, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
   };
 })();
