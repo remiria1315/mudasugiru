@@ -1139,6 +1139,58 @@
       }
     };
   }
+  // ジングルベル（サビ、Cメジャー、BPM240で1行0.5拍、全128ステップ）。
+  // 左コード・右メロディ。付点リズムは延長数字で表現。
+  const JINGLE_CHORD = [
+    "4___", "____", "____", "____", "4___", "____", "____", "____", "====",
+    "4___", "____", "____", "____", "4___", "____", "____", "____", "====",
+    "4___", "____", "____", "____", "4___", "____", "____", "____", "====",
+    "4___", "____", "____", "____", "4___", "____", "____", "____", "====",
+    "__4_", "____", "____", "____", "__4_", "____", "____", "____", "====",
+    "4___", "____", "____", "____", "4___", "____", "____", "____", "====",
+    "4_4_", "____", "____", "____", "4_4_", "____", "____", "____", "====",
+    "4_4_", "____", "____", "____", "4_4_", "____", "____", "____", "====",
+    "4___", "____", "____", "____", "4___", "____", "____", "____", "====",
+    "4___", "____", "____", "____", "4___", "____", "____", "____", "====",
+    "4___", "____", "____", "____", "4___", "____", "____", "____", "====",
+    "4___", "____", "____", "____", "4___", "____", "____", "____", "====",
+    "__4_", "____", "____", "____", "__4_", "____", "____", "____", "====",
+    "4___", "____", "____", "____", "4___", "____", "____", "____", "====",
+    "4_4_", "____", "____", "____", "4_4_", "____", "____", "____", "====",
+    "4___", "____", "____", "____", "4___", "____", "____", "____"
+  ].join("\n");
+  const JINGLE_MELODY = [
+    "22__", "____", "22__", "____", "44__", "____", "____", "____", "====",
+    "22__", "____", "22__", "____", "44__", "____", "____", "____", "====",
+    "22__", "____", "2_2_", "____", "3___", "____", "____", "_#__", "====",
+    "88__", "____", "____", "____", "____", "____", "____", "____", "====",
+    "__2_", "____", "__2_", "____", "__3_", "____", "____", "__#_", "====",
+    "__2_", "____", "22__", "____", "22__", "____", "##__", "##__", "====",
+    "22__", "____", "_2__", "____", "_2__", "____", "22__", "____", "====",
+    "_4__", "____", "____", "____", "4_4_", "____", "____", "____", "====",
+    "22__", "____", "22__", "____", "44__", "____", "____", "____", "====",
+    "22__", "____", "22__", "____", "44__", "____", "____", "____", "====",
+    "22__", "____", "2_2_", "____", "3___", "____", "____", "_#__", "====",
+    "88__", "____", "____", "____", "____", "____", "____", "____", "====",
+    "__2_", "____", "__2_", "____", "__3_", "____", "____", "__#_", "====",
+    "__2_", "____", "22__", "____", "22__", "____", "##__", "##__", "====",
+    "2_2_", "____", "2_2_", "____", "__2_", "____", "_2__", "____", "====",
+    "8___", "____", "____", "____", "____", "____", "____", "____"
+  ].join("\n");
+  const JINGLE_NAME = "ジングルベル（サビ）";
+  function jingleEntry() {
+    return {
+      name: JINGLE_NAME,
+      savedAt: 0,
+      data: {
+        numSets: 2,
+        sets: [
+          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(0), score: JINGLE_CHORD, bpm: 240, auto: true, chord: true },
+          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(1), score: JINGLE_MELODY, bpm: 240, auto: true, chord: false }
+        ]
+      }
+    };
+  }
   function seededNames() {
     try {
       const d = JSON.parse(localStorage.getItem(SCORE_SEEDED_KEY) || "[]");
@@ -1148,14 +1200,14 @@
   function markSeeded(names) {
     try { localStorage.setItem(SCORE_SEEDED_KEY, JSON.stringify(names)); } catch (e) {}
   }
-  // ストア未作成時はデフォルト（きらきら星・Never Gonna Give You Up・Summer）を入れる。
+  // ストア未作成時はデフォルト（きらきら星・Never Gonna Give You Up・Summer・ジングルベル）を入れる。
   // 既存ストアには未投入のデフォルトだけ追加する。投入済みフラグがある
   // 名前は、ユーザーが消していても復活させない。同名のユーザー譜面は上書きしない。
   function loadScoreStore() {
     let raw = null;
     try { raw = localStorage.getItem(SCORE_STORE_KEY); } catch (e) { return []; }
     if (raw === null) {
-      const seed = [twinkleEntry(), rickEntry(), summerEntry()];
+      const seed = [twinkleEntry(), rickEntry(), summerEntry(), jingleEntry()];
       try { localStorage.setItem(SCORE_STORE_KEY, JSON.stringify(seed)); } catch (e) {}
       markSeeded(seed.map(e => e.name));
       return seed;
@@ -1224,8 +1276,14 @@
           migrated = true;
         }
       }
-      const nextSeeded = seeded.filter(n => n !== RICK_OLD_NAME && n !== RICK_NAME && n !== SUMMER_NAME)
-        .concat(RICK_NAME, SUMMER_NAME);
+      // ジングルベルの追加。同名のユーザー譜面は上書きせず、
+      // 投入済みフラグがあれば消していても復活させない。
+      if (!list.some(e => e.name === JINGLE_NAME) && !seeded.includes(JINGLE_NAME)) {
+        list.push(jingleEntry());
+        migrated = true;
+      }
+      const nextSeeded = seeded.filter(n => n !== RICK_OLD_NAME && n !== RICK_NAME && n !== SUMMER_NAME && n !== JINGLE_NAME)
+        .concat(RICK_NAME, SUMMER_NAME, JINGLE_NAME);
       if (JSON.stringify(nextSeeded) !== JSON.stringify(seeded)) markSeeded(nextSeeded);
       if (migrated) {
         try { localStorage.setItem(SCORE_STORE_KEY, JSON.stringify(list)); } catch (e) {}
@@ -4278,6 +4336,22 @@
       ".kp-sidebar select, .kp-sidebar input[type=text] { max-width:100%; box-sizing:border-box; }",
       ".kp-settings-note { font-size:12px; line-height:1.5; }",
       ".kp-reset-settings { align-self:flex-start; margin-top:8px; }",
+      // ボタンがただのテキストに見えないよう、パネル内の通常ボタン全部に面と枠を付ける
+      // （色付きパッド .kp-pk / .kp-lpad は対象外）
+      "#keyano-panel button:not(.kp-pk):not(.kp-lpad) { background:rgba(128,128,128,.20); color:inherit; border:1px solid rgba(128,128,128,.60); border-radius:8px; padding:5px 12px; cursor:pointer; font:inherit; font-size:13px; font-weight:600; line-height:1.4; box-shadow:0 1px 3px rgba(0,0,0,.25); transition:background .12s, border-color .12s, transform .12s, box-shadow .12s; }",
+      "#keyano-panel button:not(.kp-pk):not(.kp-lpad):hover { background:rgba(128,128,128,.34); border-color:rgba(128,128,128,.90); transform:translateY(-1px); box-shadow:0 2px 5px rgba(0,0,0,.28); }",
+      "#keyano-panel button:not(.kp-pk):not(.kp-lpad):active { background:rgba(128,128,128,.44); transform:translateY(0); box-shadow:inset 0 1px 3px rgba(0,0,0,.30); }",
+      "#keyano-panel button:not(.kp-pk):not(.kp-lpad):focus-visible { outline:2px solid #4da3ff; outline-offset:2px; }",
+      "#keyano-panel button:not(.kp-pk):not(.kp-lpad):disabled { opacity:.45; cursor:not-allowed; transform:none; box-shadow:none; }",
+      "#keyano-panel .kp-play-all { background:rgba(47,191,113,.32) !important; border-color:rgba(47,191,113,.75) !important; }",
+      "#keyano-panel .kp-play-all:hover { background:rgba(47,191,113,.46) !important; }",
+      "#keyano-panel input[type=text], #keyano-panel input[type=number], #keyano-panel select, #keyano-panel textarea { background:rgba(128,128,128,.14); color:inherit; border:1px solid rgba(128,128,128,.55); border-radius:6px; padding:4px 6px; font:inherit; font-size:13px; box-sizing:border-box; }",
+      "#keyano-panel input[type=text]:focus, #keyano-panel input[type=number]:focus, #keyano-panel select:focus, #keyano-panel textarea:focus { outline:2px solid #4da3ff; outline-offset:1px; border-color:#4da3ff; }",
+      "#keyano-panel input[type=checkbox], #keyano-panel input[type=range] { accent-color:#2fbf71; cursor:pointer; }",
+      "#keyano-panel label { cursor:pointer; }",
+      ".kp-section-title { border-bottom:1px solid rgba(128,128,128,.40); padding-bottom:5px; letter-spacing:.02em; }",
+      ".kp-sub-title { opacity:1 !important; border-left:3px solid rgba(47,191,113,.80); padding-left:6px; }",
+      ".kp-section { background:rgba(128,128,128,.07); }",
       "@media (max-width: 900px) { .kp-layout { flex-direction:column; } .kp-sidebar { flex:none; width:100%; position:static; max-height:none; overflow:visible; } .kp-main { width:100%; } }",
       // mini: サイドバーは上部バー化し、譜面ストアだけ残す（従来の表示ルール維持）
       "body.kp-mini .kp-layout { flex-direction:column !important; height:100% !important; min-height:0 !important; gap:8px !important; }",
