@@ -38,6 +38,22 @@
     legR: [5.05, 17, 3, 10.75], legROver: [5.05, 17, 3, 10.75],
     legL: [7.95, 17, 3, 10.75], legLOver: [7.95, 17, 3, 10.75],
   };
+  // Steve/Alex の2D正面（標準寸法。Alexは腕3pxで内側に寄る）
+  const FRONT2D_STD = {
+    head: [4, 0, 8, 8], hat: [4, 0, 8, 8], body: [4, 8, 8, 12], bodyOver: [4, 8, 8, 12],
+    armR: [0, 8, 4, 12], armROver: [0, 8, 4, 12],
+    armL: [12, 8, 4, 12], armLOver: [12, 8, 4, 12],
+    legR: [4.1, 20, 4, 12], legROver: [4.1, 20, 4, 12],
+    legL: [7.9, 20, 4, 12], legLOver: [7.9, 20, 4, 12],
+  };
+  const FRONT2D_SLIM = { ...FRONT2D_STD,
+    armR: [1, 8, 3, 12], armROver: [1, 8, 3, 12],
+    armL: [12, 8, 3, 12], armLOver: [12, 8, 3, 12] };
+  function front2DLayout() {
+    if (S.model === 'steve') return FRONT2D_STD;
+    if (S.model === 'alex') return FRONT2D_SLIM;
+    return FRONT2D;
+  }
   function faceUV(box, face) {
     const [u, v, w, h, d] = box;
     switch (face) {
@@ -57,6 +73,8 @@
     skin: null,            // HTMLCanvasElement 64x64 正規化済み
     skinName: 'サンプル',
     slim: false,
+    model: 'custom',       // steve | alex | custom | upload
+    uploadedGeo: null,     // {name, bones, texW, texH}
     bgType: 'gradient',    // gradient | solid | transparent
     bg1: '#3b82f6', bg2: '#8b5cf6',
     crop: 'upper',         // full | upper | face
@@ -142,7 +160,7 @@
   function cropRect() {
     if (S.crop === 'face') return { x: 3, y: -1, w: 10, h: 10 };
     if (S.crop === 'upper') return { x: -1, y: -1, w: 18, h: 19 };
-    return { x: -1, y: -1, w: 18, h: 30 };
+    return { x: -1, y: -1, w: 18, h: S.model === 'custom' ? 30 : 34 };
   }
   // 顔アップ: 後頭部を左右反転して少し大きく後ろに敷くと、髪の側面が
   // 顔の両脇に覗いて立体感が出る（参考実装のアイコン生成方式）
@@ -156,7 +174,7 @@
     ];
     for (const [name, face, flip, grow] of layers) {
       const [su, sv, sw, sh] = faceUV(PARTS[name].box, face);
-      const [dx, dy] = FRONT2D[name];
+      const [dx, dy] = front2DLayout()[name];
       const px = ox + (dx - grow) * unit, py = oy + (dy - grow) * unit;
       const pw = (sw + grow * 2) * unit, ph = (sh + grow * 2) * unit;
       if (flip) {
@@ -178,16 +196,19 @@
     const unit = (size / Math.max(cr.w, cr.h)) * S.scale;
     const ox = size / 2 - (cr.x + cr.w / 2) * unit + S.offX * size / 100;
     const oy = size / 2 - (cr.y + cr.h / 2) * unit + S.offY * size / 100;
+    if (S.model === 'upload' && S.uploadedGeo) { render2DGeo(ctx, ox, oy, unit); return; }
     if (S.crop === 'face') { renderFaceIcon(ctx, size, ox, oy, unit); return; }
     const order = ['legR', 'legL', 'armR', 'armL', 'body', 'head',
       'legROver', 'legLOver', 'armROver', 'armLOver', 'bodyOver', 'hat'];
+    const layout = front2DLayout();
     for (const name of order) {
       const p = PARTS[name];
       let [su, sv, sw, sh] = faceUV(p.box, 'front');
-      if (p.frontW) sw = p.frontW; // d_playerの腕正面は3px幅
-      let [dx, dy, dw, dh] = FRONT2D[name];
-      // オーバーレイは geo の inflate 分だけ大きく
-      const grow = p.inflate || 0;
+      if (S.model === 'custom' && p.frontW) sw = p.frontW; // d_playerの腕正面は3px幅
+      if (S.model === 'alex' && name.startsWith('arm')) sw = 3;
+      let [dx, dy, dw, dh] = layout[name];
+      // オーバーレイは geo の inflate 分だけ大きく（Steve/Alexの帽子は0.5）
+      const grow = (name === 'hat' && S.model !== 'custom') ? 0.5 : (p.inflate || 0);
       ctx.drawImage(S.skin, su, sv, sw, sh,
         ox + (dx - grow) * unit, oy + (dy - grow) * unit,
         (dw + grow * 2) * unit, (dh + grow * 2) * unit);
@@ -375,6 +396,108 @@
    * をそのまま描画する。正面は north 面（-z側）なので描画時にz反転する。
    */
   const D_PLAYER_GEO = [{"name":"root","pivot":[0,0,0]},{"name":"waist","parent":"root","pivot":[0,12,0]},{"name":"body","parent":"waist","pivot":[0,24,0],"cubes":[{"origin":[-3,11,-2],"size":[6,8,4],"uv":{"north":{"uv":[20,20],"uv_size":[8,12]},"east":{"uv":[16,20],"uv_size":[4,12]},"south":{"uv":[32,20],"uv_size":[8,12]},"west":{"uv":[28,20],"uv_size":[4,12]},"up":{"uv":[20,20],"uv_size":[8,-4]},"down":{"uv":[36,20],"uv_size":[-8,-4]}}},{"origin":[-1,19,-2],"size":[2,2,3.5],"uv":{"north":{"uv":[0,2],"uv_size":[2,2]},"east":{"uv":[4,0],"uv_size":[4,2]},"south":{"uv":[0,0],"uv_size":[2,2]},"west":{"uv":[4,2],"uv_size":[4,2]},"up":{"uv":[4,4],"uv_size":[-2,-4]}}},{"origin":[-1,19,-2],"size":[2,2,3.5],"uv":{"north":{"uv":[11,14],"uv_size":[2,2]},"east":{"uv":[21,16],"uv_size":[2,4],"uv_rotation":270},"south":{"uv":[23,19],"uv_size":[2,2]},"west":{"uv":[25,16],"uv_size":[2,4],"uv_rotation":270},"up":{"uv":[25,20],"uv_size":[-2,-4]},"down":{"uv":[25,20],"uv_size":[-2,-4]}},"inflate":-0.05}]},{"name":"jacket","parent":"body","pivot":[0,0,0],"cubes":[{"origin":[-3,11,-2],"size":[6,8,4],"uv":{"north":{"uv":[20,36],"uv_size":[8,12]},"east":{"uv":[16,36],"uv_size":[4,12]},"south":{"uv":[32,36],"uv_size":[8,12]},"west":{"uv":[28,36],"uv_size":[4,12]},"up":{"uv":[28,36],"uv_size":[-8,-4]},"down":{"uv":[36,36],"uv_size":[-8,-4]}},"inflate":0.25}]},{"name":"head","parent":"body","pivot":[0,24,0],"cubes":[{"origin":[-4,20,-4],"size":[8,8,8],"uv":{"north":{"uv":[8,8],"uv_size":[8,8]},"east":{"uv":[0,8],"uv_size":[8,8]},"south":{"uv":[24,8],"uv_size":[8,8]},"west":{"uv":[16,8],"uv_size":[8,8]},"up":{"uv":[8,0],"uv_size":[8,8]},"down":{"uv":[16,8],"uv_size":[8,-8]}}},{"origin":[-4,20,-4],"size":[8,8,8],"uv":{"north":{"uv":[40,8],"uv_size":[8,8]},"east":{"uv":[32,8],"uv_size":[8,8]},"south":{"uv":[56,8],"uv_size":[8,8]},"west":{"uv":[48,8],"uv_size":[8,8]},"up":{"uv":[40,0],"uv_size":[8,8]},"down":{"uv":[48,8],"uv_size":[8,-8]}},"inflate":0.25}]},{"name":"front","parent":"head","pivot":[0,25,-4],"cubes":[{"origin":[-3.75,23.5,-4.25],"size":[4,3,0],"uv":{"north":{"uv":[40,10],"uv_size":[4,3]}},"pivot":[-1.25,25,-4.25],"rotation":[-10,0,5]},{"origin":[-0.25,23.5,-4.25],"size":[4,3,0],"uv":{"north":{"uv":[44,10],"uv_size":[4,3]}},"pivot":[1.25,25,-4.25],"rotation":[-10,0,-5]}]},{"name":"front_right","parent":"front","pivot":[-2.55815,25.01739,-3.69888],"cubes":[{"origin":[-4.97929,17.48206,-4.99098],"size":[2,8,2],"uv":{"north":{"uv":[5,8],"uv_size":[2,8]},"east":{"uv":[5,8],"uv_size":[-2,8]},"south":{"uv":[1,8],"uv_size":[2,8]},"west":{"uv":[7,8],"uv_size":[2,8]},"up":{"uv":[10,6],"uv_size":[-2,2]},"down":{"uv":[18,2],"uv_size":[-2,-2]}},"pivot":[-3.55815,23.01739,-3.69888],"rotation":[-8.23052,46.55847,-14.62771]},{"origin":[-3.74572,23.47037,-5.13268],"size":[2,4,2],"uv":{"north":{"uv":[9,8],"uv_size":[2,4]},"east":{"uv":[5,8],"uv_size":[2,4]},"south":{"uv":[12,4],"uv_size":[-2,4]},"west":{"uv":[11,8],"uv_size":[2,4]},"up":{"uv":[10,8],"uv_size":[-2,-2]},"down":{"uv":[9,14],"uv_size":[-2,-2]}},"pivot":[-2.74572,25.47037,-4.13268],"rotation":[-20.67593,15.64471,39.56597]},{"origin":[-3.74572,23.47037,-5.13268],"size":[2,4,2],"uv":{"north":{"uv":[40,8],"uv_size":[2,4]},"east":{"uv":[36,8],"uv_size":[2,4]},"south":{"uv":[43,4],"uv_size":[-2,4]},"west":{"uv":[42,8],"uv_size":[2,4]},"up":{"uv":[41,8],"uv_size":[-2,-2]},"down":{"uv":[40,14],"uv_size":[-2,-2]}},"inflate":0.25,"pivot":[-2.74572,25.47037,-4.13268],"rotation":[-20.67593,15.64471,39.56597]}]},{"name":"front_left","parent":"front","pivot":[2.74572,25.47037,-4.13268],"cubes":[{"origin":[1.74572,23.47037,-5.13268],"size":[2,4,2],"uv":{"north":{"uv":[13,8],"uv_size":[2,4]},"east":{"uv":[11,8],"uv_size":[2,4]},"south":{"uv":[14,2],"uv_size":[2,4]},"west":{"uv":[17,8],"uv_size":[2,4]},"up":{"uv":[14,6],"uv_size":[2,2]},"down":{"uv":[15,14],"uv_size":[2,-2]}},"pivot":[2.74572,25.47037,-4.13268],"rotation":[-20.67593,-15.64471,-39.56597]},{"origin":[1.74572,23.47037,-5.13268],"size":[2,4,2],"uv":{"north":{"uv":[46,8],"uv_size":[2,4]},"east":{"uv":[44,8],"uv_size":[2,4]},"south":{"uv":[47,2],"uv_size":[2,4]},"west":{"uv":[50,8],"uv_size":[2,4]},"up":{"uv":[47,6],"uv_size":[2,2]},"down":{"uv":[48,14],"uv_size":[2,-2]}},"inflate":0.25,"pivot":[2.74572,25.47037,-4.13268],"rotation":[-20.67593,-15.64471,-39.56597]},{"origin":[2.97929,17.48206,-4.99098],"size":[2,8,2],"uv":{"north":{"uv":[17,8],"uv_size":[2,8]},"east":{"uv":[15,8],"uv_size":[2,8]},"south":{"uv":[21,8],"uv_size":[2,8]},"west":{"uv":[19,8],"uv_size":[2,8]},"up":{"uv":[16,8],"uv_size":[-2,-2]},"down":{"uv":[22,2],"uv_size":[2,-2]}},"pivot":[3.55815,23.01739,-3.69888],"rotation":[-8.23052,-46.55847,14.62771]}]},{"name":"hair","parent":"head","pivot":[0,20,0],"cubes":[{"origin":[-3,27.25,-3],"size":[6,2,6],"uv":{"north":{"uv":[49,0],"uv_size":[6,1]},"east":{"uv":[49,1],"uv_size":[-1,6],"uv_rotation":270},"south":{"uv":[55,7],"uv_size":[-6,1]},"west":{"uv":[55,1],"uv_size":[1,6],"uv_rotation":90},"up":{"uv":[55,7],"uv_size":[-6,-6]}},"inflate":0.25},{"origin":[-3,27.25,-3],"size":[6,2,6],"uv":{"north":{"uv":[9,7],"uv_size":[6,1]},"east":{"uv":[8,1],"uv_size":[1,6],"uv_rotation":270},"south":{"uv":[15,0],"uv_size":[-6,1]},"west":{"uv":[15,1],"uv_size":[1,6],"uv_rotation":90},"up":{"uv":[9,7],"uv_size":[6,-6]},"down":{"uv":[9,7],"uv_size":[6,-6]}}}]},{"name":"left","parent":"hair","pivot":[4,26,0],"cubes":[{"origin":[3.25,21,-3],"size":[2,6,6],"uv":{"north":{"uv":[1,9],"uv_size":[2,6]},"south":{"uv":[5,9],"uv_size":[2,6]},"west":{"uv":[17,9],"uv_size":[6,6]},"up":{"uv":[17,8],"uv_size":[6,1],"uv_rotation":270},"down":{"uv":[23,15],"uv_size":[-6,1],"uv_rotation":270}},"pivot":[4.25,24,0],"rotation":[0,0,-12.5]},{"origin":[3.25,21,-3],"size":[2,6,6],"uv":{"north":{"uv":[48,9],"uv_size":[2,6]},"south":{"uv":[56,9],"uv_size":[2,6]},"west":{"uv":[50,9],"uv_size":[6,6]},"up":{"uv":[56,9],"uv_size":[-6,-1],"uv_rotation":270},"down":{"uv":[56,16],"uv_size":[-6,-1],"uv_rotation":270}},"inflate":0.25,"pivot":[4.25,24,0],"rotation":[0,0,-5]}]},{"name":"right","parent":"hair","pivot":[-4,26,0],"cubes":[{"origin":[-5.25,21,-3],"size":[2,6,6],"uv":{"north":{"uv":[31,9],"uv_size":[-2,6]},"east":{"uv":[1,9],"uv_size":[6,6]},"south":{"uv":[27,9],"uv_size":[-2,6]},"up":{"uv":[7,10],"uv_size":[-6,-1],"uv_rotation":270},"down":{"uv":[7,16],"uv_size":[-6,-1],"uv_rotation":90}},"pivot":[-4.25,24,0],"rotation":[0,0,12.5]},{"origin":[-5.25,21,-3],"size":[2,6,6],"uv":{"north":{"uv":[40,8.8],"uv_size":[-2,6]},"east":{"uv":[32,8.8],"uv_size":[6,6]},"south":{"uv":[64,8.8],"uv_size":[-2,6]},"up":{"uv":[32,8.8],"uv_size":[6,-1],"uv_rotation":270},"down":{"uv":[38,15.8],"uv_size":[-6,-1],"uv_rotation":90}},"inflate":0.25,"pivot":[-4.25,24,0],"rotation":[0,0,5]}]},{"name":"back","parent":"hair","pivot":[0,26,4],"cubes":[{"origin":[-3,21,3.25],"size":[6,6,2],"uv":{"east":{"uv":[32,9],"uv_size":[-1,6]},"south":{"uv":[25,9],"uv_size":[6,6]},"west":{"uv":[25,9],"uv_size":[-1,6]},"up":{"uv":[32,9],"uv_size":[-8,-1]},"down":{"uv":[31,16],"uv_size":[-6,-1],"uv_rotation":270}},"pivot":[0,24,4.25],"rotation":[12.5,0,0]},{"origin":[-3,21,3.25],"size":[6,6,2],"uv":{"east":{"uv":[64,9],"uv_size":[-1,6]},"south":{"uv":[57,9],"uv_size":[6,6]},"west":{"uv":[57,9],"uv_size":[-1,6]},"up":{"uv":[63,9],"uv_size":[-6,-1]},"down":{"uv":[63,16],"uv_size":[-6,-1]}},"inflate":0.25,"pivot":[0,24,4.25],"rotation":[5,0,0]}]},{"name":"ear","parent":"head","pivot":[0,27.75,0.25]},{"name":"right2","parent":"ear","pivot":[-3,27.75,-1.75],"rotation":[0,0,-15],"cubes":[{"origin":[-4,27.75,-2.75],"size":[2,2,1],"uv":[24,4]},{"origin":[-5,27.75,-2.25],"size":[3,3,1],"uv":[24,0]}]},{"name":"left2","parent":"ear","pivot":[3,27.75,-1.25],"rotation":[0,0,15],"cubes":[{"origin":[2,27.75,-2.25],"size":[3,3,1],"uv":[32,0],"mirror":true},{"origin":[2,27.75,-2.75],"size":[2,2,1],"uv":[30,4]}]},{"name":"cape","parent":"body","pivot":[0,24,3]},{"name":"leftArm","parent":"body","pivot":[4,17,0],"cubes":[{"origin":[2.28184,8.67384,-1.25],"size":[2.75,10,3],"uv":{"north":{"uv":[52,52],"uv_size":[4,12]},"east":{"uv":[48,52],"uv_size":[4,12]},"south":{"uv":[59,52],"uv_size":[3,12]},"west":{"uv":[56,52],"uv_size":[3,12]},"up":{"uv":[55,52],"uv_size":[-3,-4]},"down":{"uv":[58,52],"uv_size":[-3,-4]}},"inflate":0.25,"pivot":[3.43845,17.79116,0.25],"rotation":[0,0,-11]},{"origin":[2.9161,8.77507,-1.25],"size":[2.75,10,3],"uv":{"north":{"uv":[36,52],"uv_size":[3,12]},"east":{"uv":[32,52],"uv_size":[4,12]},"south":{"uv":[42,52],"uv_size":[4,12]},"west":{"uv":[39,52],"uv_size":[3,12]},"up":{"uv":[39,52],"uv_size":[-3,-4]},"down":{"uv":[42,52],"uv_size":[-3,-4]}},"pivot":[4.2911,13.77507,0.25],"rotation":[0,0,-9]}]},{"name":"leftItem","parent":"leftArm","pivot":[6,36,0]},{"name":"rightArm","parent":"body","pivot":[-4,17,0],"cubes":[{"origin":[-5.03184,8.67384,-1.25],"size":[2.75,10,3],"uv":{"north":{"uv":[44,36],"uv_size":[3,12]},"east":{"uv":[40,36],"uv_size":[4,12]},"south":{"uv":[47,36],"uv_size":[4,12]},"west":{"uv":[51,36],"uv_size":[3,12]},"up":{"uv":[47,36],"uv_size":[-3,-4]},"down":{"uv":[50,36],"uv_size":[-3,-4]}},"inflate":0.25,"pivot":[-3.43845,17.79116,0.25],"rotation":[0,0,11]},{"origin":[-5.6661,8.77507,-1.25],"size":[2.75,10,3],"uv":{"north":{"uv":[44,20],"uv_size":[3,12]},"east":{"uv":[40,20],"uv_size":[4,12]},"south":{"uv":[51,20],"uv_size":[-4,12]},"west":{"uv":[54,20],"uv_size":[-3,12]},"up":{"uv":[47,20],"uv_size":[-3,-4]},"down":{"uv":[50,20],"uv_size":[-3,-4]}},"pivot":[-4.2911,13.77507,0.25],"rotation":[0,0,9]}]},{"name":"rightItem","parent":"rightArm","pivot":[-5,10,0]},{"name":"leftLeg","parent":"root","pivot":[0.9,9,0],"cubes":[{"origin":[-0.05,0.25,-1.75],"size":[3,10.75,3.5],"uv":{"north":{"uv":[20,52],"uv_size":[4,12]},"east":{"uv":[16,52],"uv_size":[4,12]},"south":{"uv":[28,52],"uv_size":[4,12]},"west":{"uv":[24,52],"uv_size":[4,12]},"up":{"uv":[24,52],"uv_size":[-4,-4]},"down":{"uv":[28,52],"uv_size":[-4,-4]}},"inflate":0.01,"pivot":[1.8,6.75,0],"rotation":[0,0,2.5]},{"origin":[-0.05,0.25,-1.75],"size":[3,10.75,3.5],"uv":{"north":{"uv":[4,52],"uv_size":[4,12]},"east":{"uv":[0,52],"uv_size":[4,12]},"south":{"uv":[12,52],"uv_size":[4,12]},"west":{"uv":[8,52],"uv_size":[4,12]},"up":{"uv":[8,52],"uv_size":[-4,-4]},"down":{"uv":[12,52],"uv_size":[-4,-4]}},"inflate":0.25,"pivot":[1.8,6.75,0],"rotation":[0,0,2.5]}]},{"name":"rightLeg","parent":"root","pivot":[-0.9,9,0],"cubes":[{"origin":[-2.95,0.25,-1.75],"size":[3,10.75,3.5],"uv":{"north":{"uv":[4,20],"uv_size":[4,12]},"east":{"uv":[0,20],"uv_size":[4,12]},"south":{"uv":[16,20],"uv_size":[-4,12]},"west":{"uv":[8,20],"uv_size":[4,12]},"up":{"uv":[8,20],"uv_size":[-4,-4]},"down":{"uv":[12,20],"uv_size":[-4,-4]}},"inflate":0.01,"pivot":[-1.8,6.75,0],"rotation":[0,0,-2.5]},{"origin":[-2.95,0.25,-1.75],"size":[3,10.75,3.5],"uv":{"north":{"uv":[4,36],"uv_size":[4,12]},"east":{"uv":[0,36],"uv_size":[4,12]},"south":{"uv":[16,36],"uv_size":[-4,12]},"west":{"uv":[8,36],"uv_size":[4,12]},"up":{"uv":[8,36],"uv_size":[-4,-4]},"down":{"uv":[12,36],"uv_size":[-4,-4]}},"inflate":0.25,"pivot":[-1.8,6.75,0],"rotation":[0,0,-2.5]}]}];
+  // Steve: geometry.humanoid.custom（腕4px）。Alexは腕だけ3pxにした派生。
+  const STEVE_GEO = [{"name":"root","pivot":[0,0,0]},{"name":"waist","parent":"root","pivot":[0,12,0]},{"name":"body","parent":"waist","pivot":[0,24,0],"cubes":[{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,16]}]},{"name":"jacket","parent":"body","pivot":[0,24,0],"cubes":[{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,32],"inflate":0.25}]},{"name":"head","parent":"body","pivot":[0,24,0],"cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]},{"name":"hat","parent":"head","pivot":[0,24,0],"cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[32,0],"inflate":0.5}]},{"name":"leftArm","parent":"body","pivot":[5,22,0],"cubes":[{"origin":[4,12,-2],"size":[4,12,4],"uv":[32,48]}]},{"name":"leftSleeve","parent":"leftArm","pivot":[5,22,0],"cubes":[{"origin":[4,12,-2],"size":[4,12,4],"uv":[48,48],"inflate":0.25}]},{"name":"rightArm","parent":"body","pivot":[-5,22,0],"cubes":[{"origin":[-8,12,-2],"size":[4,12,4],"uv":[40,16]}]},{"name":"rightSleeve","parent":"rightArm","pivot":[-5,22,0],"cubes":[{"origin":[-8,12,-2],"size":[4,12,4],"uv":[40,32],"inflate":0.25}]},{"name":"leftLeg","parent":"root","pivot":[1.9,12,0],"cubes":[{"origin":[-0.1,0,-2],"size":[4,12,4],"uv":[16,48]}]},{"name":"leftPants","parent":"leftLeg","pivot":[1.9,12,0],"cubes":[{"origin":[-0.1,0,-2],"size":[4,12,4],"uv":[0,48],"inflate":0.25}]},{"name":"rightLeg","parent":"root","pivot":[-1.9,12,0],"cubes":[{"origin":[-3.9,0,-2],"size":[4,12,4],"uv":[0,16]}]},{"name":"rightPants","parent":"rightLeg","pivot":[-1.9,12,0],"cubes":[{"origin":[-3.9,0,-2],"size":[4,12,4],"uv":[0,32],"inflate":0.25}]}];
+  const ALEX_GEO = JSON.parse(JSON.stringify(STEVE_GEO));
+  for (const bone of ALEX_GEO) {
+    if (!/Arm|Sleeve/.test(bone.name)) continue;
+    for (const cube of bone.cubes || []) {
+      cube.size[0] = 3;                       // 腕3px
+      if (cube.origin[0] < 0) cube.origin[0] += 1; // 右腕は内側へ寄せる
+    }
+  }
+  /* Bedrock geo.json パーサー:
+     - {"minecraft:geometry":[{description,bones}]} (現行)
+     - {"geometry.xxx":{texturewidth,bones}} (旧形式)
+     - {bones:[...]} / bones配列そのもの
+     戻り値 {name, bones, texW, texH} / 不正なら null */
+  function parseGeo(json, name) {
+    let geo = null;
+    if (Array.isArray(json)) geo = { bones: json };
+    else if (json && Array.isArray(json['minecraft:geometry'])) {
+      geo = json['minecraft:geometry'].find(g => g && Array.isArray(g.bones)) || null;
+    } else if (json && Array.isArray(json.bones)) geo = json;
+    else if (json && typeof json === 'object') {
+      for (const v of Object.values(json)) {
+        if (v && Array.isArray(v.bones)) { geo = v; break; }
+      }
+    }
+    if (!geo || !Array.isArray(geo.bones) || !geo.bones.length) return null;
+    const desc = geo.description || {};
+    const bones = [];
+    let cubeCount = 0;
+    for (const b of geo.bones) {
+      if (!b || typeof b.name !== 'string') continue;
+      const bone = { name: b.name, pivot: Array.isArray(b.pivot) ? b.pivot : [0, 0, 0] };
+      if (b.parent) bone.parent = b.parent;
+      if (Array.isArray(b.rotation)) bone.rotation = b.rotation;
+      if (Array.isArray(b.cubes)) {
+        bone.cubes = b.cubes.filter(c => c && Array.isArray(c.origin) && Array.isArray(c.size) && c.uv)
+          .map(c => {
+            const cube = { origin: c.origin, size: c.size, uv: c.uv };
+            if (c.inflate) cube.inflate = c.inflate;
+            if (c.mirror) cube.mirror = true;
+            if (Array.isArray(c.rotation)) cube.rotation = c.rotation;
+            if (Array.isArray(c.pivot)) cube.pivot = c.pivot;
+            return cube;
+          });
+        cubeCount += bone.cubes.length;
+      }
+      bones.push(bone);
+    }
+    if (!bones.length || !cubeCount) return null;
+    return {
+      name: name || desc.identifier || 'アップロードgeo',
+      bones, cubeCount,
+      texW: desc.texture_width || geo.texturewidth || 64,
+      texH: desc.texture_height || geo.textureheight || 64,
+    };
+  }
+  function currentGeo() {
+    if (S.model === 'steve') return { name: 'Steve', bones: STEVE_GEO, texW: 64, texH: 64 };
+    if (S.model === 'alex') return { name: 'Alex', bones: ALEX_GEO, texW: 64, texH: 64 };
+    if (S.model === 'upload' && S.uploadedGeo) return S.uploadedGeo;
+    return { name: 'Custom', bones: D_PLAYER_GEO, texW: 64, texH: 64 };
+  }
+  /* アップロードgeoの2Dフォールバック: north面（正面）を
+     キャラ空間(16x32)へ投影して貼る。回転は無視。 */
+  function render2DGeo(ctx, ox, oy, unit) {
+    const geo = S.uploadedGeo;
+    const items = [];
+    for (const bone of geo.bones) {
+      for (const cube of bone.cubes || []) {
+        let face = null;
+        if (Array.isArray(cube.uv)) {
+          const [u, v, w, h] = faceUV([cube.uv[0], cube.uv[1], cube.size[0], cube.size[1], cube.size[2]], 'front');
+          face = { uv: [u, v], uv_size: [w, h] };
+        } else if (cube.uv && cube.uv.north) face = cube.uv.north;
+        if (!face || !face.uv || !face.uv_size) continue;
+        items.push({ cube, face });
+      }
+    }
+    // 奥（z大）から先に描き、手前（north側 z小）を後に
+    items.sort((a, b) => (b.cube.origin[2] - a.cube.origin[2]));
+    const sx = 64 / geo.texW, sy = 64 / geo.texH; // スキン64pxへ換算
+    for (const { cube, face } of items) {
+      const inf = cube.inflate || 0;
+      const [cx, cy] = cube.origin, [cw, ch] = cube.size;
+      let [su, sv] = face.uv; let [sw, sh] = face.uv_size;
+      if (cube.mirror) { su += sw; sw = -sw; }
+      const dx = ox + (cx + 8 - inf) * unit;
+      const dy = oy + (32 - (cy + ch) - inf) * unit;
+      const dw = (cw + inf * 2) * unit, dh = (ch + inf * 2) * unit;
+      ctx.save();
+      if (sw < 0 || sh < 0) {
+        ctx.translate(dx + (sw < 0 ? dw : 0), dy + (sh < 0 ? dh : 0));
+        ctx.scale(sw < 0 ? -1 : 1, sh < 0 ? -1 : 1);
+        ctx.drawImage(S.skin, (su + Math.min(sw, 0)) * sx, (sv + Math.min(sh, 0)) * sy,
+          Math.abs(sw) * sx, Math.abs(sh) * sy, 0, 0, dw, dh);
+      } else {
+        ctx.drawImage(S.skin, su * sx, sv * sy, sw * sx, sh * sy, dx, dy, dw, dh);
+      }
+      ctx.restore();
+    }
+  }
   const D2R = Math.PI / 180;
   function eulerMat(rot) {
     if (!rot) return M.ident();
@@ -386,7 +509,8 @@
       M.mul(eulerMat(rot), M.trans(-pivot[0], -pivot[1], -pivot[2])));
   }
   // cube 1個分の頂点/UV/法線（面UV形式・box UV形式の両対応）
-  function geoCubeGeometry(cube) {
+  function geoCubeGeometry(cube, texW, texH) {
+    texW = texW || 64; texH = texH || 64;
     const inf = cube.inflate || 0;
     const [ox, oy, oz] = cube.origin, [sx, sy, sz] = cube.size;
     const x0 = ox - inf, x1 = ox + sx + inf, y0 = oy - inf, y1 = oy + sy + inf;
@@ -428,19 +552,23 @@
       }
       const base = pos.length / 3;
       corners[face].forEach((vert, i) => {
-        pos.push(...vert); uv.push(pts[i][0] / 64, pts[i][1] / 64); norm.push(...normals[face]);
+        pos.push(...vert); uv.push(pts[i][0] / texW, pts[i][1] / texH); norm.push(...normals[face]);
       });
       idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     }
     return { pos, uv, norm, idx };
   }
-  let geoBuffers = null;
+  let geoBuffers = null, geoBuffersKey = '';
   function drawGeoModel(off, vp, cam) {
-    if (!geoBuffers) {
+    const geo = currentGeo();
+    const key = S.model + ':' + geo.name + ':' + geo.bones.length;
+    if (!geoBuffers || geoBuffersKey !== key) {
+      if (geoBuffers) for (const it of geoBuffers) for (const k of ['pos','uv','norm','idx']) gl.deleteBuffer(it[k]);
+      geoBuffersKey = key;
       geoBuffers = [];
-      for (const bone of D_PLAYER_GEO) {
+      for (const bone of geo.bones) {
         for (const cube of bone.cubes || []) {
-          const g = geoCubeGeometry(cube);
+          const g = geoCubeGeometry(cube, geo.texW, geo.texH);
           const mk = (arr, type) => { const b = gl.createBuffer();
             gl.bindBuffer(type, b);
             gl.bufferData(type, type === gl.ELEMENT_ARRAY_BUFFER ? new Uint16Array(arr) : new Float32Array(arr), gl.STATIC_DRAW);
@@ -461,7 +589,7 @@
     const world = {};
     const boneWorld = (bone) => {
       if (world[bone.name]) return world[bone.name];
-      const parent = bone.parent ? D_PLAYER_GEO.find(b => b.name === bone.parent) : null;
+      const parent = bone.parent ? geo.bones.find(b => b.name === bone.parent) : null;
       const pw = parent ? boneWorld(parent) : M.ident();
       const rot = [0, 1, 2].map(i => (bone.rotation ? bone.rotation[i] : 0) +
         (pose[bone.name] ? pose[bone.name][i] : 0));
@@ -597,6 +725,56 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
 #pfp-panel select,#pfp-panel input[type=text]{background:var(--pfp-input-bg);border:1px solid var(--pfp-input-border);color:var(--pfp-input-text);}`;
     document.head.appendChild(st);
   }
+  const MODEL_KEY = 'pfpModel', GEO_KEY = 'pfpUploadedGeo';
+  let modelBtns = {}, geoFileRow = null, geoNameEl = null;
+  function persistModel() {
+    try { localStorage.setItem(MODEL_KEY, S.model); } catch (e) {}
+  }
+  function restoreModel() {
+    try {
+      const m = localStorage.getItem(MODEL_KEY);
+      const raw = localStorage.getItem(GEO_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        const parsed = parseGeo(saved.json, saved.name);
+        if (parsed) S.uploadedGeo = parsed;
+      }
+      if (['steve', 'alex', 'custom', 'upload'].includes(m)) {
+        S.model = (m === 'upload' && !S.uploadedGeo) ? 'custom' : m;
+      }
+    } catch (e) {}
+    S.slim = S.model === 'alex';
+  }
+  function setModel(m) {
+    S.model = m;
+    S.slim = m === 'alex';
+    persistModel();
+    syncModel();
+    requestRender();
+  }
+  function syncModel() {
+    for (const [m, b] of Object.entries(modelBtns)) {
+      b.className = btnCls + ' ' + (S.model === m ? 'pfp-on-green' : 'pfp-btn');
+    }
+    if (geoFileRow) geoFileRow.style.display = S.model === 'upload' ? 'flex' : 'none';
+    if (geoNameEl) geoNameEl.textContent = S.uploadedGeo
+      ? `${S.uploadedGeo.name}（${S.uploadedGeo.bones.length} bone / ${S.uploadedGeo.cubeCount} cube）`
+      : 'geo.json未選択';
+  }
+  function loadGeoFile(file) {
+    file.text().then((text) => {
+      let json;
+      try { json = JSON.parse(text); } catch (e) { setStatus('geo.jsonとして読めませんでした'); return; }
+      const parsed = parseGeo(json, file.name);
+      if (!parsed) { setStatus('bones/cubesが見つからないgeoでした'); return; }
+      S.uploadedGeo = parsed;
+      try {
+        if (text.length < 500000) localStorage.setItem(GEO_KEY, JSON.stringify({ name: file.name, json }));
+      } catch (e) {}
+      setModel('upload');
+      setStatus(`モデル: ${parsed.name}（${parsed.bones.length} bone / ${parsed.cubeCount} cube）`);
+    }).catch(() => setStatus('geo.jsonを読み込めませんでした'));
+  }
   let canvas2d, canvas3d, statusEl, modeBtns = {}, syncers = [];
   function buildUI() {
     const panel = $('pfp-panel');
@@ -650,7 +828,8 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     stage.addEventListener('drop', (e) => {
       e.preventDefault();
       const f = e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f) loadSkinFile(f);
+      if (!f) return;
+      if (/\.json$/i.test(f.name)) loadGeoFile(f); else loadSkinFile(f);
     });
 
     // スキン入力
@@ -658,14 +837,11 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     const fileRow = el(`<div style="display:flex;gap:8px;flex-wrap:wrap;">
       <label class="${btnCls} pfp-btn" style="display:inline-block;">PNGを選ぶ
         <input type="file" accept="image/png,image/*" style="display:none;"></label>
-      <button type="button" class="${btnCls} pfp-btn">サンプルに戻す</button>
-      <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--pfp-label);">
-        <input type="checkbox" style="accent-color:#22c55e;"> 細腕 (Alex)</label></div>`);
+      <button type="button" class="${btnCls} pfp-btn">サンプルに戻す</button></div>`);
     fileRow.querySelector('input[type=file]').addEventListener('change', (e) => {
       if (e.target.files[0]) loadSkinFile(e.target.files[0]);
     });
     fileRow.querySelector('button').addEventListener('click', () => setSkin(makeSampleSkin(), 'サンプル'));
-    fileRow.querySelector('input[type=checkbox]').addEventListener('change', (e) => { S.slim = e.target.checked; requestRender(); });
     skinSec.appendChild(fileRow);
     const userRow = el(`<div style="display:flex;gap:8px;">
       <select style="border-radius:8px;padding:5px;">
@@ -680,6 +856,27 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     skinSec.appendChild(userRow);
     skinSec.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">64×64 / 64×32 のスキンPNG対応。画像をプレビューへドラッグ＆ドロップでもOK。</div>`));
     right.appendChild(skinSec);
+
+    // モデル選択
+    const modelSec = section('モデル');
+    const modelRow = el(`<div style="display:flex;gap:6px;flex-wrap:wrap;"></div>`);
+    [['steve', 'Steve'], ['alex', 'Alex'], ['custom', 'Custom'], ['upload', 'アップロード']].forEach(([v, label]) => {
+      const b = el(`<button type="button" class="${btnCls} pfp-btn">${label}</button>`);
+      b.addEventListener('click', () => setModel(v));
+      modelBtns[v] = b; modelRow.appendChild(b);
+    });
+    modelSec.appendChild(modelRow);
+    geoFileRow = el(`<div style="display:none;gap:8px;align-items:center;flex-wrap:wrap;">
+      <label class="${btnCls} pfp-btn" style="display:inline-block;">geo.jsonを選ぶ
+        <input type="file" accept=".json,application/json" style="display:none;"></label>
+      <span style="font-size:11px;color:var(--pfp-hint);"></span></div>`);
+    geoNameEl = geoFileRow.querySelector('span');
+    geoFileRow.querySelector('input[type=file]').addEventListener('change', (e) => {
+      if (e.target.files[0]) loadGeoFile(e.target.files[0]);
+    });
+    modelSec.appendChild(geoFileRow);
+    modelSec.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">Steve=腕4px / Alex=腕3px / Custom=d_player / アップロード=Bedrockのgeo.json（プレビューへドロップでもOK。2Dは正面投影、回転は無視）</div>`));
+    right.appendChild(modelSec);
 
     // 構図・背景
     const compSec = section('構図・背景');
@@ -745,7 +942,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     wrap.appendChild(left); wrap.appendChild(right);
     panel.appendChild(wrap);
     built = true;
-    syncMode(); syncCrop();
+    syncMode(); syncCrop(); syncModel();
   }
   function syncCrop() {
     document.querySelectorAll('[data-crop]').forEach(b => {
@@ -872,7 +1069,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     id: 'pfp',
     enter() {
       active = true;
-      if (!built) { buildUI(); if (!S.skin) setSkin(makeSampleSkin(), 'サンプル'); }
+      if (!built) { restoreModel(); buildUI(); if (!S.skin) setSkin(makeSampleSkin(), 'サンプル'); }
       $('pfp-panel').classList.remove('hidden');
       const cw = $('canvas-wrap'); if (cw) cw.style.display = 'none';
       requestRender();
@@ -883,6 +1080,6 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
       const cw = $('canvas-wrap'); if (cw) cw.style.display = '';
     },
     frame() {},
-    _test: { httpsUrl, PARTS, FRONT2D, faceUV, cropRect, boxGeometry, normalizeSkin, makeSampleSkin, S, D_PLAYER_GEO, geoCubeGeometry },
+    _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, makeSampleSkin, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry },
   };
 })();
