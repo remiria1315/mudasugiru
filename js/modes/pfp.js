@@ -86,6 +86,10 @@
     gb: false, gbDither: true, gbRes: 144, // GBモード: 4階調緑+ドット絵化
     frame: 'none', frameColor: '#0f380f', frameWidth: 4, // none|simple|gb|circle|round, 太さは%
     exportSize: 1024,
+    uiMode: 'simple',      // simple 簡易（今の奴）/ advanced 上級（ボーン編集+カスタムシェーダー）
+    boneEdits: {},         // {modelKey: {boneName: {t:[x,y,z], r:[deg], s:[x,y,z], visible}}}
+    selectedBones: [],     // 上級モードの選択中ボーン名
+    shaderPreset: 'none', shaderCode: '', shaderOn: false, shaderError: '',
   };
   let active = false, built = false, raf = 0;
   const $ = (id) => document.getElementById(id);
@@ -241,6 +245,9 @@
   function compositePost(ctx, size, src) {
     ctx.clearRect(0, 0, size, size);
     ctx.imageSmoothingEnabled = false;
+    // カスタムシェーダー（2D/3D共通・書き出しにも反映）→ GB → フレーム の順
+    const shaded = applyCustomShader(src, size);
+    if (shaded) src = shaded;
     if (S.gb) {
       const res = Math.max(32, Math.min(512, Math.round(S.gbRes)));
       if (!gbTmp) gbTmp = document.createElement('canvas');
@@ -404,6 +411,7 @@
         for (let k = 0; k < 4; k++) o[c*4+r] += a[k*4+r] * b[c*4+k];
       return o; },
     trans: (x, y, z) => [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1],
+    scale: (x, y, z) => [x,0,0,0, 0,y,0,0, 0,0,z,0, 0,0,0,1],
     rotX: (a) => { const c = Math.cos(a), s = Math.sin(a); return [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]; },
     rotY: (a) => { const c = Math.cos(a), s = Math.sin(a); return [c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]; },
     rotZ: (a) => { const c = Math.cos(a), s = Math.sin(a); return [c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]; },
@@ -587,6 +595,100 @@
     return M.mul(M.trans(pivot[0], pivot[1], pivot[2]),
       M.mul(eulerMat(rot), M.trans(-pivot[0], -pivot[1], -pivot[2])));
   }
+
+  /* ---------- 上級モード: ボーン編集 ----------
+     ボーンごとに 移動t / 回転r(度) / 拡縮s / 表示visible を上書きする。
+     変換は pivot 基準: T(pivot+t) * R(geo回転+ポーズ+編集回転) * S * T(-pivot)
+     編集はモデル別（アップロードgeoは名前別）に localStorage へ保存。 */
+  const BONE_EDITS_KEY = 'pfpBoneEdits', UI_MODE_KEY = 'pfpUiMode', SHADER_KEY = 'pfpCustomShader';
+  function modelKey() {
+    return (S.model === 'upload' && S.uploadedGeo) ? 'upload:' + S.uploadedGeo.name : S.model;
+  }
+  function defaultBoneEdit() { return { t: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1], visible: true }; }
+  function getBoneEdit(name, create) {
+    const mk = modelKey();
+    let all = S.boneEdits[mk];
+    if (!all) { if (!create) return null; all = S.boneEdits[mk] = {}; }
+    if (!all[name]) { if (!create) return null; all[name] = defaultBoneEdit(); }
+    return all[name];
+  }
+  function isBoneEdited(e) {
+    return !!e && (!e.visible || e.t.some(v => v) || e.r.some(v => v) || e.s.some(v => v !== 1));
+  }
+  function persistBoneEdits() {
+    try { localStorage.setItem(BONE_EDITS_KEY, JSON.stringify(S.boneEdits)); } catch (e) {}
+  }
+  function restoreAdvanced() {
+    try {
+      const u = localStorage.getItem(UI_MODE_KEY);
+      if (u === 'advanced' || u === 'simple') S.uiMode = u;
+      const b = JSON.parse(localStorage.getItem(BONE_EDITS_KEY) || '{}');
+      if (b && typeof b === 'object') S.boneEdits = b;
+      const sh = JSON.parse(localStorage.getItem(SHADER_KEY) || 'null');
+      if (sh) {
+        S.shaderPreset = sh.preset || 'none';
+        S.shaderCode = sh.code || '';
+        S.shaderOn = !!sh.on && S.shaderPreset !== 'none' && !!S.shaderCode;
+      }
+    } catch (e) {}
+  }
+  function persistShader() {
+    try {
+      localStorage.setItem(SHADER_KEY, JSON.stringify(
+        { preset: S.shaderPreset, code: S.shaderCode, on: S.shaderOn }));
+    } catch (e) {}
+  }
+  function boneLocalMat(bone, poseRot) {
+    const e = getBoneEdit(bone.name, false);
+    const rot = [0, 1, 2].map(i => (bone.rotation ? bone.rotation[i] : 0) +
+      (poseRot ? poseRot[i] : 0) + (e ? e.r[i] : 0));
+    const t = e ? e.t : [0, 0, 0], sc = e ? e.s : [1, 1, 1], pv = bone.pivot || [0, 0, 0];
+    if (!rot.some(v => v) && !t.some(v => v) && sc.every(v => v === 1)) return M.ident();
+    return M.mul(M.trans(pv[0] + t[0], pv[1] + t[1], pv[2] + t[2]),
+      M.mul(eulerMat(rot), M.mul(M.scale(sc[0], sc[1], sc[2]),
+        M.trans(-pv[0], -pv[1], -pv[2]))));
+  }
+  // 非表示ボーンとその子孫（親を消したら子も消える）
+  function hiddenBoneNames(geo) {
+    const byName = {}; geo.bones.forEach(b => { byName[b.name] = b; });
+    const hidden = new Set();
+    const check = (bone, seen) => {
+      if (hidden.has(bone.name)) return true;
+      const e = getBoneEdit(bone.name, false);
+      if (e && !e.visible) { hidden.add(bone.name); return true; }
+      const parent = bone.parent && byName[bone.parent];
+      if (parent && !seen.has(parent.name)) {
+        seen.add(parent.name);
+        if (check(parent, seen)) { hidden.add(bone.name); return true; }
+      }
+      return false;
+    };
+    geo.bones.forEach(b => check(b, new Set([b.name])));
+    return hidden;
+  }
+  const BONE_LIMITS = { t: [-100, 100], r: [-720, 720], s: [0.01, 10] };
+  // 複数選択時は全員に同じデルタを足す（数値指定もスライダーもデルタ方式）
+  function applyBoneDelta(names, field, axis, delta) {
+    if (!delta || !names.length) return 0;
+    const [lo, hi] = BONE_LIMITS[field];
+    let changed = 0;
+    for (const n of names) {
+      const e = getBoneEdit(n, true);
+      const v = Math.max(lo, Math.min(hi, e[field][axis] + delta));
+      if (v !== e[field][axis]) { e[field][axis] = v; changed++; }
+    }
+    if (changed) persistBoneEdits();
+    return changed;
+  }
+  function setBoneVisible(names, vis) {
+    for (const n of names) getBoneEdit(n, true).visible = vis;
+    persistBoneEdits();
+  }
+  function resetBones(names) {
+    const all = S.boneEdits[modelKey()];
+    if (all) for (const n of names) delete all[n];
+    persistBoneEdits();
+  }
   // cube 1個分の頂点/UV/法線（面UV形式・box UV形式の両対応）
   function geoCubeGeometry(cube, texW, texH) {
     texW = texW || 64; texH = texH || 64;
@@ -666,18 +768,18 @@
       rightLeg: [S.poseLeg / D2R, 0, 0], leftLeg: [-S.poseLeg / D2R, 0, 0],
     };
     const world = {};
+    const hidden = hiddenBoneNames(geo);
     const boneWorld = (bone) => {
       if (world[bone.name]) return world[bone.name];
       const parent = bone.parent ? geo.bones.find(b => b.name === bone.parent) : null;
       const pw = parent ? boneWorld(parent) : M.ident();
-      const rot = [0, 1, 2].map(i => (bone.rotation ? bone.rotation[i] : 0) +
-        (pose[bone.name] ? pose[bone.name][i] : 0));
-      world[bone.name] = M.mul(pw, pivotMat(bone.pivot, rot.some(v => v) ? rot : null));
+      world[bone.name] = M.mul(pw, boneLocalMat(bone, pose[bone.name]));
       return world[bone.name];
     };
     // 正面(north=-z)をカメラ側へ: z反転（xはそのまま=左腕が画面右）
     const base = M.mul(off, [1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,0,1]);
     for (const item of geoBuffers) {
+      if (hidden.has(item.bone.name)) continue; // 上級モードの非表示（子孫含む）
       const model = M.mul(base, M.mul(boneWorld(item.bone),
         item.cube.rotation ? pivotMat(item.cube.pivot || item.bone.pivot, item.cube.rotation) : M.ident()));
       const bind = (buf, attr, size) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -765,6 +867,117 @@
   const cross3 = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
   const dot3 = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
 
+  /* ---------- カスタムシェーダー（ポストプロセス） ----------
+     ユーザーの fragment shader を別WebGLキャンバスで実行し、
+     compositePost の前段（GB/フレームより前）に挟む。2D/3D/書き出し共通。
+     使える uniform: uTex(sampler2D) / uTime(秒) / uResolution(vec2)、varying vUV。 */
+  const SHADER_HEAD = 'precision mediump float;\nuniform sampler2D uTex;\n' +
+    'uniform float uTime;\nuniform vec2 uResolution;\nvarying vec2 vUV;\n';
+  const SHADER_PRESETS = {
+    none: '',
+    invert: SHADER_HEAD +
+      'void main(){ vec4 c = texture2D(uTex, vUV);' +
+      ' gl_FragColor = vec4(mix(c.rgb, 1.0 - c.rgb, c.a), c.a); }\n',
+    wave: SHADER_HEAD +
+      'void main(){ vec2 uv = vUV;' +
+      ' uv.x += sin(uv.y * 40.0 + uTime * 3.0) * 0.01;' +
+      ' gl_FragColor = texture2D(uTex, uv); }\n',
+    pixelate: SHADER_HEAD +
+      'void main(){ float n = 96.0;' +
+      ' vec2 uv = (floor(vUV * n) + 0.5) / n;' +
+      ' gl_FragColor = texture2D(uTex, uv); }\n',
+    hue: SHADER_HEAD +
+      'void main(){ vec4 c = texture2D(uTex, vUV); float a = uTime * 0.8;' +
+      ' mat3 m = mat3(0.299,0.587,0.114, 0.596,-0.274,-0.322, 0.211,-0.523,0.312);' +
+      ' mat3 inv = mat3(1.0,0.956,0.619, 1.0,-0.272,-0.647, 1.0,-1.106,1.703);' +
+      ' vec3 yiq = m * c.rgb; float cs = cos(a), sn = sin(a);' +
+      ' yiq.yz = mat2(cs,-sn,sn,cs) * yiq.yz;' +
+      ' gl_FragColor = vec4(inv * yiq, c.a); }\n',
+    custom: SHADER_HEAD +
+      '// uTex: 元画像 / uTime: 秒 / uResolution: px / vUV: 0..1\n' +
+      'void main(){\n  vec4 c = texture2D(uTex, vUV);\n  gl_FragColor = c;\n}\n',
+  };
+  function validateShaderCode(code) {
+    if (!code || !String(code).trim()) return 'シェーダーコードが空です';
+    if (!/void\s+main\s*\(/.test(code)) return 'void main() がありません';
+    if (!/gl_FragColor/.test(code)) return 'gl_FragColor への代入がありません';
+    return '';
+  }
+  // ctx はテスト用に差し替え可能。成功 {prog} / 失敗 {error: ログ文字列}
+  function compileShaderProgram(ctx, code) {
+    const vErr = validateShaderCode(code);
+    if (vErr) return { error: vErr };
+    const mk = (type, src) => {
+      const sh = ctx.createShader(type);
+      ctx.shaderSource(sh, src); ctx.compileShader(sh);
+      if (!ctx.getShaderParameter(sh, ctx.COMPILE_STATUS)) {
+        const log = ctx.getShaderInfoLog(sh) || 'compile error';
+        if (ctx.deleteShader) ctx.deleteShader(sh);
+        return { error: log };
+      }
+      return { sh };
+    };
+    const vs = mk(ctx.VERTEX_SHADER, POST_VS);
+    if (vs.error) return vs;
+    const fs = mk(ctx.FRAGMENT_SHADER, code);
+    if (fs.error) return fs;
+    const prog = ctx.createProgram();
+    ctx.attachShader(prog, vs.sh); ctx.attachShader(prog, fs.sh);
+    ctx.linkProgram(prog);
+    if (ctx.getProgramParameter && !ctx.getProgramParameter(prog, ctx.LINK_STATUS)) {
+      return { error: (ctx.getProgramInfoLog && ctx.getProgramInfoLog(prog)) || 'link error' };
+    }
+    return { prog };
+  }
+  let shaderCanvas = null, shaderGL = null, shaderProg = null, shaderProgCode = '';
+  function ensureShaderGL() {
+    if (shaderGL) return true;
+    shaderCanvas = document.createElement('canvas');
+    shaderGL = shaderCanvas.getContext('webgl',
+      { preserveDrawingBuffer: true, alpha: true, premultipliedAlpha: false, antialias: false });
+    return !!shaderGL;
+  }
+  // 適用ボタン/プリセット選択時の即時コンパイル確認。エラーは表示して旧プログラム維持。
+  function tryCompileShader(code) {
+    if (!ensureShaderGL()) { S.shaderError = 'WebGLが使えない環境でした'; syncShaderError(); return false; }
+    const r = compileShaderProgram(shaderGL, code);
+    if (r.error) { S.shaderError = r.error; syncShaderError(); return false; }
+    if (shaderProg) shaderGL.deleteProgram(shaderProg);
+    shaderProg = r.prog; shaderProgCode = code; S.shaderError = '';
+    syncShaderError();
+    return true;
+  }
+  function applyCustomShader(src, size) {
+    if (!S.shaderOn || !S.shaderCode) return null;
+    if (shaderProgCode !== S.shaderCode && !tryCompileShader(S.shaderCode)) return null;
+    const g = shaderGL;
+    shaderCanvas.width = size; shaderCanvas.height = size;
+    g.viewport(0, 0, size, size);
+    g.useProgram(shaderProg);
+    const tex = g.createTexture();
+    g.activeTexture(g.TEXTURE0);
+    g.bindTexture(g.TEXTURE_2D, tex);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.NEAREST);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+    g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, true);
+    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, src);
+    const quad = g.createBuffer();
+    g.bindBuffer(g.ARRAY_BUFFER, quad);
+    g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), g.STATIC_DRAW);
+    const loc = g.getAttribLocation(shaderProg, 'aPos');
+    if (loc >= 0) { g.enableVertexAttribArray(loc); g.vertexAttribPointer(loc, 2, g.FLOAT, false, 0, 0); }
+    const u = (n) => g.getUniformLocation(shaderProg, n);
+    if (u('uTex')) g.uniform1i(u('uTex'), 0);
+    if (u('uTime')) g.uniform1f(u('uTime'), performance.now() / 1000);
+    if (u('uResolution')) g.uniform2f(u('uResolution'), size, size);
+    g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT);
+    g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+    g.deleteTexture(tex); g.deleteBuffer(quad);
+    return shaderCanvas;
+  }
+
   /* ---------- UI ---------- */
   function el(html) { const d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
   const btnCls = 'px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer';
@@ -838,6 +1051,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     S.slim = m === 'alex';
     persistModel();
     syncModel();
+    rebuildBoneList(); // 上級モードのボーン一覧を新しいgeoに合わせる
     requestRender();
   }
   function syncModel() {
@@ -863,6 +1077,218 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
       setStatus(`モデル: ${parsed.name}（${parsed.bones.length} bone / ${parsed.cubeCount} cube）`);
     }).catch(() => setStatus('geo.jsonを読み込めませんでした'));
   }
+  /* ---------- 上級モードUI ---------- */
+  let uiModeBtns = {}, advSecEl = null, shaderSecEl = null;
+  let boneListEl = null, boneSelInfoEl = null, boneVisCb = null, boneEditorRows = [], lastBoneIdx = -1;
+  let shaderTextEl = null, shaderErrEl = null, shaderPresetSel = null;
+  function syncShaderError() {
+    if (!shaderErrEl) return;
+    shaderErrEl.textContent = S.shaderError ? ('⚠ ' + S.shaderError) : '';
+    shaderErrEl.style.display = S.shaderError ? 'block' : 'none';
+  }
+  function setUiMode(m) {
+    S.uiMode = m;
+    try { localStorage.setItem(UI_MODE_KEY, m); } catch (e) {}
+    if (m === 'advanced' && S.mode !== '3d') { S.mode = '3d'; syncMode(); } // ボーン編集は3Dで
+    syncUiMode();
+    requestRender();
+  }
+  function syncUiMode() {
+    for (const [m, b] of Object.entries(uiModeBtns)) {
+      b.className = btnCls + ' ' + (S.uiMode === m ? 'pfp-on-sky' : 'pfp-btn');
+    }
+    if (advSecEl) advSecEl.style.display = S.uiMode === 'advanced' ? 'flex' : 'none';
+    if (shaderSecEl) shaderSecEl.style.display = S.uiMode === 'advanced' ? 'flex' : 'none';
+  }
+  function boneDepth(geo, bone) {
+    const byName = {}; geo.bones.forEach(b => { byName[b.name] = b; });
+    let d = 0, cur = bone;
+    while (cur && cur.parent && byName[cur.parent] && d < 20) { d++; cur = byName[cur.parent]; }
+    return d;
+  }
+  function rebuildBoneList() {
+    if (!boneListEl) return;
+    const geo = currentGeo();
+    const names = geo.bones.map(b => b.name);
+    S.selectedBones = S.selectedBones.filter(n => names.includes(n));
+    if (!S.selectedBones.length && geo.bones.length) {
+      const pref = geo.bones.find(b => b.name === 'head') ||
+        geo.bones.find(b => b.cubes && b.cubes.length) || geo.bones[0];
+      S.selectedBones = [pref.name];
+    }
+    boneListEl.innerHTML = '';
+    geo.bones.forEach((bone, idx) => {
+      const row = el(`<div style="display:flex;align-items:center;gap:6px;padding:2px 6px;border-radius:8px;font-size:12px;color:var(--pfp-label);cursor:pointer;margin-left:${boneDepth(geo, bone) * 14}px;">
+        <input type="checkbox" style="accent-color:#22c55e;flex:none;">
+        <span class="pfp-bone-name" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+        <span class="pfp-bone-dot" style="color:#e879f9;font-size:9px;flex:none;"></span>
+        <button type="button" class="pfp-bone-eye" style="flex:none;font-size:10px;padding:1px 7px;border-radius:999px;background:var(--pfp-btn-bg);color:var(--pfp-btn-text);border:1px solid var(--pfp-btn-border);cursor:pointer;"></button></div>`);
+      row.dataset.bone = bone.name;
+      row.querySelector('.pfp-bone-name').textContent =
+        bone.name + ((bone.cubes && bone.cubes.length) ? '' : '（空）');
+      const cb = row.querySelector('input[type=checkbox]');
+      cb.addEventListener('change', () => {
+        if (cb.checked) { if (!S.selectedBones.includes(bone.name)) S.selectedBones.push(bone.name); }
+        else S.selectedBones = S.selectedBones.filter(n => n !== bone.name);
+        lastBoneIdx = idx; syncBoneEditor();
+      });
+      row.addEventListener('click', (e) => {
+        if (e.target === cb || e.target.closest('.pfp-bone-eye')) return;
+        if (e.shiftKey && lastBoneIdx >= 0) {
+          const [a, b] = [Math.min(lastBoneIdx, idx), Math.max(lastBoneIdx, idx)];
+          S.selectedBones = geo.bones.slice(a, b + 1).map(x => x.name);
+        } else if (e.ctrlKey || e.metaKey) {
+          S.selectedBones = S.selectedBones.includes(bone.name)
+            ? S.selectedBones.filter(n => n !== bone.name)
+            : [...S.selectedBones, bone.name];
+        } else S.selectedBones = [bone.name];
+        lastBoneIdx = idx; syncBoneEditor();
+      });
+      row.querySelector('.pfp-bone-eye').addEventListener('click', () => {
+        const e = getBoneEdit(bone.name, false);
+        setBoneVisible([bone.name], !(e ? e.visible : true));
+        syncBoneEditor(); requestRender();
+      });
+      boneListEl.appendChild(row);
+    });
+    syncBoneEditor();
+  }
+  function syncBoneEditor(exceptRow) {
+    const sel = S.selectedBones;
+    if (boneSelInfoEl) {
+      boneSelInfoEl.textContent = sel.length
+        ? `選択中: ${sel.join(', ')}（${sel.length}）/ モデル: ${currentGeo().name}`
+        : 'ボーン未選択（クリック / Ctrl+クリック複数 / Shift+クリック範囲）';
+    }
+    const first = sel.length ? (getBoneEdit(sel[0], false) || defaultBoneEdit()) : null;
+    for (const row of boneEditorRows) {
+      const vals = sel.map(n => (getBoneEdit(n, false) || defaultBoneEdit())[row.field][row.axis]);
+      const mixed = vals.some(v => v !== vals[0]);
+      if (row !== exceptRow && first) {
+        row.range.value = Math.max(parseFloat(row.range.min),
+          Math.min(parseFloat(row.range.max), vals[0]));
+        row.prev = parseFloat(row.range.value);
+      }
+      row.num.value = first && !mixed ? String(Math.round(vals[0] * 100) / 100) : '';
+      row.num.placeholder = mixed ? '複数' : '';
+      row.range.disabled = row.num.disabled = !sel.length;
+    }
+    if (boneVisCb) {
+      const vis = sel.map(n => { const e = getBoneEdit(n, false); return e ? e.visible : true; });
+      boneVisCb.checked = vis.length > 0 && vis.every(v => v);
+      boneVisCb.indeterminate = vis.some(v => v) && !vis.every(v => v);
+      boneVisCb.disabled = !sel.length;
+    }
+    if (boneListEl) for (const row of boneListEl.children) {
+      const n = row.dataset.bone, isSel = sel.includes(n);
+      row.style.background = isSel ? 'var(--pfp-section-bg)' : '';
+      row.style.outline = isSel ? '1px solid var(--pfp-section-border)' : '';
+      const cb = row.querySelector('input[type=checkbox]');
+      if (cb) cb.checked = isSel;
+      const e = getBoneEdit(n, false);
+      row.querySelector('.pfp-bone-dot').textContent = isBoneEdited(e) ? '●' : '';
+      const eye = row.querySelector('.pfp-bone-eye');
+      eye.textContent = (!e || e.visible) ? '表示' : '非表示';
+      eye.style.opacity = (!e || e.visible) ? '1' : '0.5';
+    }
+  }
+  function buildAdvancedUI(sec) {
+    sec.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">ボーン一つ一つを移動・回転・リサイズ・表示/非表示。複数選択するとスライダー/数値の変化分が全員に足されます。編集はモデル別に保存され、3D描画と書き出しに反映されます（2D正面には未反映）。</div>`));
+    boneSelInfoEl = el(`<div style="font-size:11px;color:var(--pfp-label);word-break:break-all;"></div>`);
+    sec.appendChild(boneSelInfoEl);
+    boneListEl = el(`<div style="max-height:220px;overflow-y:auto;border:1px solid var(--pfp-section-border);border-radius:10px;padding:4px;display:flex;flex-direction:column;gap:1px;"></div>`);
+    sec.appendChild(boneListEl);
+    const btnRow = el(`<div style="display:flex;gap:6px;flex-wrap:wrap;"></div>`);
+    const mkBtn = (label, fn) => {
+      const b = el(`<button type="button" class="${btnCls} pfp-btn">${label}</button>`);
+      b.addEventListener('click', fn); btnRow.appendChild(b);
+    };
+    mkBtn('全選択', () => { S.selectedBones = currentGeo().bones.map(b => b.name); syncBoneEditor(); });
+    mkBtn('選択解除', () => { S.selectedBones = []; syncBoneEditor(); });
+    mkBtn('選択リセット', () => { resetBones(S.selectedBones); syncBoneEditor(); requestRender(); });
+    mkBtn('全ボーンリセット', () => {
+      resetBones(currentGeo().bones.map(b => b.name)); syncBoneEditor(); requestRender();
+    });
+    sec.appendChild(btnRow);
+    const visRow = el(`<label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--pfp-label);">
+      <input type="checkbox" checked style="accent-color:#22c55e;"> 表示する（選択中すべて。親を消すと子も消えます）</label>`);
+    boneVisCb = visRow.querySelector('input');
+    boneVisCb.addEventListener('change', () => {
+      setBoneVisible(S.selectedBones, boneVisCb.checked);
+      syncBoneEditor(); requestRender();
+    });
+    sec.appendChild(visRow);
+    // 移動/回転/拡縮 × XYZ: スライダー + 数値指定（どちらもデルタ方式）
+    boneEditorRows = [];
+    const FIELDS = [['t', '移動', -20, 20, 0.1], ['r', '回転°', -180, 180, 1], ['s', '拡縮', 0, 3, 0.01]];
+    for (const [field, label, min, max, step] of FIELDS) {
+      for (let axis = 0; axis < 3; axis++) {
+        const rowEl = el(`<label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--pfp-label);">
+          <span style="width:52px;flex:none;font-weight:600;">${label}${'XYZ'[axis]}</span>
+          <input type="range" min="${min}" max="${max}" step="${step}" style="flex:1;accent-color:#e879f9;">
+          <input type="number" step="${step}" style="width:66px;flex:none;border-radius:8px;padding:3px 6px;font-size:12px;background:var(--pfp-input-bg);border:1px solid var(--pfp-input-border);color:var(--pfp-input-text);"></label>`);
+        const range = rowEl.querySelector('input[type=range]');
+        const num = rowEl.querySelector('input[type=number]');
+        const row = { field, axis, range, num, prev: parseFloat(range.value) };
+        range.addEventListener('input', () => {
+          const v = parseFloat(range.value);
+          const delta = v - row.prev; row.prev = v;
+          applyBoneDelta(S.selectedBones, field, axis, delta);
+          syncBoneEditor(row); requestRender();
+        });
+        num.addEventListener('change', () => {
+          const v = parseFloat(num.value);
+          if (!S.selectedBones.length || Number.isNaN(v)) { syncBoneEditor(); return; }
+          const first = (getBoneEdit(S.selectedBones[0], false) || defaultBoneEdit())[field][axis];
+          applyBoneDelta(S.selectedBones, field, axis, v - first);
+          syncBoneEditor(); requestRender();
+        });
+        boneEditorRows.push(row);
+        sec.appendChild(rowEl);
+      }
+    }
+  }
+  function buildShaderUI(sec) {
+    sec.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">fragment shader を2D/3D共通の後処理として実行（GB/フレームの前段、書き出しにも反映）。uniform: uTex（元画像）/ uTime（秒）/ uResolution（px）、varying vUV（0..1）。</div>`));
+    const row = el(`<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      <select style="border-radius:8px;padding:5px;">
+        <option value="none">なし</option><option value="invert">反転</option>
+        <option value="wave">波</option><option value="pixelate">ピクセル化</option>
+        <option value="hue">色相回転</option><option value="custom">カスタム</option>
+      </select>
+      <button type="button" class="${btnCls} pfp-on-pink">適用</button>
+      <button type="button" class="${btnCls} pfp-btn">無効化</button></div>`);
+    shaderPresetSel = row.querySelector('select');
+    const [applyBtn, offBtn] = row.querySelectorAll('button');
+    shaderTextEl = el(`<textarea rows="9" spellcheck="false" style="width:100%;box-sizing:border-box;border-radius:10px;padding:8px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;line-height:1.5;background:var(--pfp-input-bg);border:1px solid var(--pfp-input-border);color:var(--pfp-input-text);"></textarea>`);
+    shaderErrEl = el(`<div style="display:none;font-size:11px;color:#f87171;white-space:pre-wrap;word-break:break-all;"></div>`);
+    shaderPresetSel.value = S.shaderPreset;
+    shaderTextEl.value = S.shaderCode || SHADER_PRESETS.custom;
+    shaderPresetSel.addEventListener('change', () => {
+      const v = shaderPresetSel.value;
+      S.shaderPreset = v;
+      if (v === 'none') { S.shaderOn = false; S.shaderError = ''; syncShaderError(); }
+      else {
+        if (v !== 'custom' || !S.shaderCode) S.shaderCode = SHADER_PRESETS[v];
+        shaderTextEl.value = S.shaderCode;
+        S.shaderOn = tryCompileShader(S.shaderCode);
+      }
+      persistShader(); requestRender();
+    });
+    applyBtn.addEventListener('click', () => {
+      S.shaderCode = shaderTextEl.value;
+      S.shaderPreset = 'custom'; shaderPresetSel.value = 'custom';
+      S.shaderOn = tryCompileShader(S.shaderCode); // 失敗時はエラー表示+無効（旧描画維持）
+      persistShader(); requestRender();
+    });
+    offBtn.addEventListener('click', () => {
+      S.shaderOn = false; S.shaderPreset = 'none'; shaderPresetSel.value = 'none';
+      S.shaderError = ''; syncShaderError();
+      persistShader(); requestRender();
+    });
+    sec.appendChild(row); sec.appendChild(shaderTextEl); sec.appendChild(shaderErrEl);
+    syncShaderError();
+  }
   let canvas2d, canvas3d, canvasPost, statusEl, modeBtns = {}, syncers = [];
   function buildUI() {
     const panel = $('pfp-panel');
@@ -873,6 +1299,15 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     const wrap = el(`<div style="display:flex;flex-wrap:wrap;gap:16px;justify-content:center;align-items:flex-start;max-width:1060px;margin:0 auto;"></div>`);
     const left = el(`<div style="display:flex;flex-direction:column;gap:10px;align-items:center;"></div>`);
     const right = el(`<div style="display:flex;flex-direction:column;gap:12px;width:min(360px,92vw);"></div>`);
+
+    // 簡易/上級 切替
+    const uiRow = el(`<div style="display:flex;gap:8px;"></div>`);
+    [['simple', '簡易モード'], ['advanced', '上級モード']].forEach(([v, label]) => {
+      const b = el(`<button type="button" class="${btnCls} pfp-btn">${label}</button>`);
+      b.addEventListener('click', () => setUiMode(v));
+      uiModeBtns[v] = b; uiRow.appendChild(b);
+    });
+    left.appendChild(uiRow);
 
     // モード切替
     const modeRow = el(`<div style="display:flex;gap:8px;"></div>`);
@@ -1043,6 +1478,14 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     sec3d.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">プレビューをドラッグで回転、ホイールでズーム。</div>`));
     right.appendChild(sec3d);
 
+    // 上級モード: ボーン編集 + カスタムシェーダー（簡易では隠す）
+    advSecEl = section('上級モード: ボーン編集');
+    buildAdvancedUI(advSecEl);
+    right.appendChild(advSecEl);
+    shaderSecEl = section('カスタムシェーダー');
+    buildShaderUI(shaderSecEl);
+    right.appendChild(shaderSecEl);
+
     // 書き出し
     const expSec = section('書き出し');
     const expRow = el(`<div style="display:flex;gap:8px;align-items:center;">
@@ -1058,7 +1501,8 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     wrap.appendChild(left); wrap.appendChild(right);
     panel.appendChild(wrap);
     built = true;
-    syncMode(); syncCrop(); syncModel(); syncFrame();
+    if (S.uiMode === 'advanced') S.mode = '3d'; // ボーン編集は3Dで開く
+    syncMode(); syncCrop(); syncModel(); syncFrame(); syncUiMode(); rebuildBoneList();
   }
   function syncCrop() {
     document.querySelectorAll('[data-crop]').forEach(b => {
@@ -1181,6 +1625,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     if (S.mode === '2d') {
       render2D(canvas2d.getContext('2d'), canvas2d.width);
       compositePost(canvasPost.getContext('2d'), canvasPost.width, canvas2d);
+      if (S.shaderOn && /uTime/.test(S.shaderCode)) requestRender(); // 時間依存シェーダーは回す
     } else {
       if (!gl) initGL(canvas3d);
       if (S.spin) S.yaw += 0.008;
@@ -1195,7 +1640,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     id: 'pfp',
     enter() {
       active = true;
-      if (!built) { restoreModel(); buildUI(); if (!S.skin) loadDefaultSkin(true); }
+      if (!built) { restoreModel(); restoreAdvanced(); buildUI(); if (!S.skin) loadDefaultSkin(true); }
       $('pfp-panel').classList.remove('hidden');
       const cw = $('canvas-wrap'); if (cw) cw.style.display = 'none';
       requestRender();
@@ -1206,6 +1651,6 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
       const cw = $('canvas-wrap'); if (cw) cw.style.display = '';
     },
     frame() {},
-    _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, loadDefaultSkin, DEFAULT_SKIN_DATA_URL, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry, GB_PALETTE, gbQuantize, drawFrame, compositePost },
+    _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, loadDefaultSkin, DEFAULT_SKIN_DATA_URL, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry, GB_PALETTE, gbQuantize, drawFrame, compositePost , modelKey, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, setBoneVisible, resetBones, validateShaderCode, compileShaderProgram, SHADER_PRESETS, M },
   };
 })();
