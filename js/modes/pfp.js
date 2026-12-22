@@ -73,7 +73,7 @@
     skin: null,            // HTMLCanvasElement 64x64 正規化済み
     skinName: 'サンプル',
     slim: false,
-    model: 'custom',       // steve | alex | custom | upload
+    model: 'steve',        // steve | alex | custom | upload（既定Steve）
     uploadedGeo: null,     // {name, bones, texW, texH}
     bgType: 'gradient',    // gradient | solid | transparent
     bg1: '#3b82f6', bg2: '#8b5cf6',
@@ -82,7 +82,7 @@
     yaw: -0.5, pitch: 0.18, dist: 46, fov: 42,
     poseHead: 0, poseBody: 0, poseArmR: -0.15, poseArmL: 0.15, poseLeg: 0,
     glow: 0.55, chroma: 0.35, vignette: 0.45, rim: 0.7,
-    spin: true, particles: true,
+    spin: false, particles: true, // 自動回転は既定OFF（勝手に回るな）
     exportSize: 1024,
   };
   let active = false, built = false, raf = 0;
@@ -726,6 +726,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     document.head.appendChild(st);
   }
   const MODEL_KEY = 'pfpModel', GEO_KEY = 'pfpUploadedGeo';
+  const MODEL_DEFAULT_VER_KEY = 'pfpModelDefaultVer'; // 既定モデル変更の移行フラグ
   let modelBtns = {}, geoFileRow = null, geoNameEl = null;
   function persistModel() {
     try { localStorage.setItem(MODEL_KEY, S.model); } catch (e) {}
@@ -740,7 +741,15 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
         if (parsed) S.uploadedGeo = parsed;
       }
       if (['steve', 'alex', 'custom', 'upload'].includes(m)) {
-        S.model = (m === 'upload' && !S.uploadedGeo) ? 'custom' : m;
+        S.model = (m === 'upload' && !S.uploadedGeo) ? 'steve' : m;
+      }
+      // 既定をCustom→Steveに変更（v2）。旧既定のまま保存された'custom'は
+      // 明示選択と区別できないため、一度だけSteveへ移行する。
+      // alex/upload/steveの保存値は明示選択として尊重する。
+      if (localStorage.getItem(MODEL_DEFAULT_VER_KEY) !== '2') {
+        if (!m || m === 'custom') S.model = 'steve';
+        localStorage.setItem(MODEL_DEFAULT_VER_KEY, '2');
+        persistModel();
       }
     } catch (e) {}
     S.slim = S.model === 'alex';
@@ -918,7 +927,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     addSlider(sec3d, 'ビネット', 0, 1.5, 0.01, () => S.vignette, v => S.vignette = v, v => v.toFixed(2));
     addSlider(sec3d, 'リムライト', 0, 2, 0.01, () => S.rim, v => S.rim = v, v => v.toFixed(2));
     const togRow = el(`<div style="display:flex;gap:14px;font-size:12px;color:var(--pfp-label);">
-      <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" checked style="accent-color:#e879f9;"> 自動回転</label>
+      <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" style="accent-color:#e879f9;"> 自動回転</label>
       <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" checked style="accent-color:#e879f9;"> パーティクル</label></div>`);
     const [spinCb, partCb] = togRow.querySelectorAll('input');
     spinCb.addEventListener('change', () => { S.spin = spinCb.checked; requestRender(); });
