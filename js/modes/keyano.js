@@ -1760,8 +1760,44 @@
     }, Math.max(0, (end - ctx.currentTime) * 1000));
   }
 
+  // タイ延長: 鳴っている延長ノーツの終わりを max(現在の終わり, 今+beats拍)
+  // まで伸ばす。新しい音は作らない（再アタックなし）。MIDI側も
+  // note-offタイマーを伸ばすだけで、note-onは出し直さない。
+  function extendSustain(st, beats) {
+    if (!ctx || !st.sustain || !st.sustain.voices.length) { sustainCurrent(st, beats); return; }
+    const bpm = Math.min(MAX_BPM, Math.max(30, Number(st.score.bpm) || 120));
+    const t = ctx.currentTime;
+    const end = Math.max(st.sustain.until, t + beats * 60 / bpm);
+    if (end <= st.sustain.until + 0.001) return; // 既にその先まで鳴る
+    const decayStart = Math.max(t + 0.03, end - Math.min(releaseSec, (end - t) * 0.5));
+    st.sustain.voices.forEach(v => {
+      if (v.fading) return;
+      const vol = v.vol || 0.25;
+      holdGain(v.g, t);
+      v.g.gain.linearRampToValueAtTime(vol, Math.min(t + 0.015, decayStart));
+      v.g.gain.setValueAtTime(vol, decayStart);
+      v.g.gain.exponentialRampToValueAtTime(0.0001, end);
+      try { v.o.stop(end + 0.05); } catch (e) {}
+    });
+    st.sustain.until = end;
+    if (st._midiSustainTimer) clearTimeout(st._midiSustainTimer);
+    st._midiSustainTimer = setTimeout(() => {
+      st._midiSustainTimer = null;
+      if (!st.held.some(Boolean)) midiSyncSet(st, []);
+    }, Math.max(0, (end - ctx.currentTime) * 1000));
+  }
+
   function update(st, pressedKey) {
     show(st);
+    // タイ行の押し直し: 延長ノーツが鳴っている間に同じ形を押し直しても
+    // 再アタックしない。終わりの延長は followCheck 側の sustainRow が行う。
+    if (pressedKey !== undefined && st.sustain && ctx && ctx.currentTime < st.sustain.until &&
+        st.held.every((h, k) => !!h === !!st.sustain.bits[k])) {
+      const steps = parsedOf(st).steps;
+      const tieAt = i => steps[i] && steps[i].tie &&
+        steps[i].bits.every((b, k) => !!b === st.held[k]);
+      if (tieAt(sharedCursor) || tieAt(sharedCursor + 1)) return;
+    }
     // 延長中は、キーを離していく途中の形では鳴らし直さない。
     // 新しく押したときだけ次の音を重ねて鳴らす。
     // ただし現在の音が延長ノーツより新しい音なら素通りしない
@@ -1890,6 +1926,44 @@
   // （残り拍数ではなく、その音自体の長さ。例「4321」+ 休符3行で4拍鳴る）。
   // 行の長さは行内の最大の数字（# だけの行は1拍）。
   // 「====」は区切り、全部「_」の行は休符。
+  // タイ延長: 延長ノーツが鳴っている間に同じ形の行が来たら再アタックせず、
+  // 終わりを max(現在の終わり, その行の開始+数字拍) まで伸ばす。
+  // 例「9___ / 9___」は1音で10拍（0拍目開始+9、1拍目+9=10拍目まで）。
+  // 各ステップに tie（タイ継続行か）と effDur（タイ込みの実効拍数）、
+  // cellEffDur（セルごとのタイ込み拍数、表示の尾用）を付ける。
+  function annotateTies(steps) {
+    const sameBits = (a, b) => a.bits.every((v, k) => !!v === !!b.bits[k]);
+    steps.forEach((step, i) => {
+      step.tie = false;
+      step.effDur = step.dur;
+      step.cellEffDur = step.cells.map(c => (c >= "1" && c <= "9" ? Number(c) : 1));
+      if (!step.bits.some(Boolean)) return;
+      // 直前の非休符行が同じ形で、まだ鳴っている間ならタイ継続
+      for (let j = i - 1; j >= 0; j--) {
+        if (!steps[j].bits.some(Boolean)) continue; // 休符は跨げる
+        if (sameBits(steps[j], step) && j + (steps[j].effDur || steps[j].dur) > i) step.tie = true;
+        break;
+      }
+    });
+    steps.forEach((step, i) => {
+      if (step.tie || !step.bits.some(Boolean)) return;
+      let end = i + step.dur;
+      const cellEnd = step.cellEffDur.map(d => i + d);
+      for (let k = i + 1; k < end && k < steps.length; k++) {
+        const s2 = steps[k];
+        if (!s2.bits.some(Boolean)) continue;
+        if (!sameBits(step, s2)) break; // 別の音が来たらタイはそこで終わり
+        end = Math.max(end, k + s2.dur);
+        s2.cells.forEach((c, col) => {
+          const d = c >= "1" && c <= "9" ? Number(c) : 1;
+          cellEnd[col] = Math.max(cellEnd[col], k + d);
+        });
+      }
+      step.effDur = end - i;
+      step.cellEffDur = cellEnd.map(e => e - i);
+    });
+    return steps;
+  }
   function parseScore(text) {
     const entries = [];
     const steps = [];
@@ -1908,6 +1982,7 @@
       entries.push({ sep: false, bits, cells, dur, step: steps.length });
       steps.push(step);
     }
+    annotateTies(steps);
     return { entries, steps };
   }
   // 譜面パースはテキストが変わるまでキャッシュする。完全再現の譜面は
@@ -2214,7 +2289,10 @@
           g.lineWidth = 2;
           g.strokeStyle = "rgba(255,255,255,.7)";
           g.stroke();
-          if (Number(ch) > 1) tails.push({ k, x, y: y + SCORE_ROW_H / 2, dur: Number(ch) });
+          const stepObj = parsedOf(st).steps[step];
+          const eff = stepObj && stepObj.cellEffDur ? stepObj.cellEffDur[k] : Number(ch);
+          if (Number(ch) > 1 && !(stepObj && stepObj.tie))
+            tails.push({ k, x, y: y + SCORE_ROW_H / 2, dur: eff });
         }
         g.fillStyle = on ? PAD_TEXT[k] : "rgba(140,140,140,.8)";
         g.font = (isDigit ? "700 " : "") + "14px monospace";
@@ -2230,13 +2308,17 @@
         }
       });
     }
-    // 可視範囲より上から伸びてくる尾（最大9拍）
-    for (let i = Math.max(0, first - 9); i < first; i++) {
+    // 可視範囲より上から伸びてくる尾（タイで9拍を超える分も拾う）
+    for (let i = Math.max(0, first - 128); i < first; i++) {
       const l = lines[i];
       if (!/^[#_1-9]{4}$/.test(l)) continue;
+      const stepObj = parsedOf(st).steps[st.score._stepOfLine ? st.score._stepOfLine[i] : -1];
+      if (stepObj && stepObj.tie) continue;
       [...l].forEach((ch, k) => {
-        if (ch >= "2" && ch <= "9" && i + Number(ch) > first)
-          tails.push({ k, x: geom.cellX(k), y: lineY(i) + SCORE_ROW_H / 2, dur: Number(ch) });
+        const eff = stepObj && stepObj.cellEffDur ? stepObj.cellEffDur[k]
+          : (ch >= "1" && ch <= "9" ? Number(ch) : 1);
+        if (ch >= "2" && ch <= "9" && i + eff > first)
+          tails.push({ k, x: geom.cellX(k), y: lineY(i) + SCORE_ROW_H / 2, dur: eff });
       });
     }
     // 延長ノーツの尾: 数字セルから拍数ぶん下へ伸ばす
@@ -2257,7 +2339,7 @@
     const disp = scoreDispStep(st);
     if (disp < steps.length) {
       const cur = Math.min(Math.floor(Math.max(0, disp)), steps.length - 1);
-      const dur = (steps[cur] && steps[cur].dur) || 1;
+      const dur = (steps[cur] && (steps[cur].effDur || steps[cur].dur)) || 1;
       const y = scoreLinePos(st, disp) * SCORE_ROW_H - scrollTop + SCORE_PAD;
       const bh = dur * SCORE_ROW_H;
       if (y + bh > 0 && y < h) {
@@ -2460,9 +2542,9 @@
       // 保持したまま右で次の行を弾く、という普通の弾き方を通すため。
       // 譜面上の拍数で見るので、実時間で音が減衰し終わっていてもよい。
       const covering = [false, false, false, false];
-      for (let j = Math.max(0, c - 8); j < c; j++) {
+      for (let j = Math.max(0, c - 128); j < c; j++) {
         const s = t.steps[j];
-        if (s && s.dur > c - j) s.bits.forEach((b, k) => { if (b) covering[k] = true; });
+        if (s && !s.tie && (s.effDur || s.dur) > c - j) s.bits.forEach((b, k) => { if (b) covering[k] = true; });
       }
       const sustain = t.st.sustain;
       const sustainActive = sustain && ctx && ctx.currentTime < sustain.until;
@@ -2472,9 +2554,13 @@
     });
   }
   function sustainRow(targets, c) {
-    // 延長ノーツ（数字セル）は、キーを早く離しても拍数ぶん鳴らし切る
+    // 延長ノーツ（数字セル）は、キーを早く離しても拍数ぶん鳴らし切る。
+    // タイ継続行は再アタックせず、終わりだけ伸ばす。
     targets.forEach(t => {
-      if (c < t.steps.length && t.steps[c].dur > 1) sustainCurrent(t.st, t.steps[c].dur);
+      if (c >= t.steps.length) return;
+      const step = t.steps[c];
+      if (step.tie) extendSustain(t.st, step.dur);
+      else if ((step.effDur || step.dur) > 1) sustainCurrent(t.st, step.effDur || step.dur);
     });
   }
   // 拍判定のテンポは譜面のある先頭（左）セットのBPM
@@ -2686,10 +2772,19 @@
         const dur = Math.max(1, ...cells.map(c => (c >= '1' && c <= '9') ? Number(c) : 1));
         const idx = bits[0] + bits[1]*2 + bits[2]*4;
         const semis = semisFor(sc, transpose, chord, idx, !!bits[3]);
-        if (semis.length) out.push({ step, semis, durSteps: dur });
+        if (semis.length) out.push({ step, semis, durSteps: dur, bits });
         step++;
       }
-      return { notes: out, steps: step };
+      // タイ延長: 同じ形が鳴っている間に来たら再アタックせず終わりを伸ばす
+      const sameBits = (a, b) => a.bits.every((v, k) => !!v === !!b.bits[k]);
+      const merged = [];
+      for (const n of out) {
+        const prev = merged[merged.length - 1];
+        if (prev && sameBits(prev, n) && prev.step + prev.durSteps > n.step) {
+          prev.durSteps = Math.max(prev.step + prev.durSteps, n.step + n.durSteps) - prev.step;
+        } else merged.push(n);
+      }
+      return { notes: merged, steps: step };
     }
     function tick() {
       const horizon = (Date.now() - startEpoch) / 1000 + 0.8;
@@ -2734,9 +2829,10 @@
   // 現在ステップが変わったときだけ行う。
   let playback = null; // { t0, dur, endBeat, timer, targets:[{st,parsed,next,uiStep,msgStep}] }
   function scheduleStepVoice(st, step, s0, dur) {
+    if (step.tie) return; // タイ継続行は再アタックしない（開始行が伸ばして鳴らす）
     const bits = step.bits;
     const semis = semisFor(st, bits[0] * 1 + bits[1] * 2 + bits[2] * 4, !!bits[3]);
-    scheduleSemisVoice(st, semis, s0, dur * (step.dur || 1));
+    scheduleSemisVoice(st, semis, s0, dur * (step.effDur || step.dur || 1));
   }
   function scheduleSemisVoice(st, semis, s0, noteDur) {
     if (!semis.length) return;
@@ -2783,11 +2879,13 @@
         const from = Math.max(t.uiStep + 1, uiStep - 2, 0);
         for (let i = liteLevel >= 2 ? cur + 1 : from; i <= cur; i++) {
           const step = steps[i];
+          if (step.tie) continue; // タイ継続は開始行のブロックが伸びる
           const age = (uiStep - i) * playback.dur;
           step.bits.forEach((b, k) => {
             if (!b) return;
-            const cellDur = step.cells && step.cells[k] >= "1" && step.cells[k] <= "9"
-              ? Number(step.cells[k]) : 1;
+            const cellDur = step.cellEffDur ? step.cellEffDur[k]
+              : (step.cells && step.cells[k] >= "1" && step.cells[k] <= "9"
+                ? Number(step.cells[k]) : 1);
             const arr = t.st.laneBlocks[k];
             arr.push({ s: nowPerf - age, e: nowPerf - age + cellDur * playback.dur });
             if (arr.length > 512) arr.splice(0, arr.length - 512);
@@ -2871,7 +2969,7 @@
       p.st.score.playing = true;
       p.st.score.nodes = [];
       let end = p.parsed.steps.length;
-      p.parsed.steps.forEach((step, i) => { end = Math.max(end, i + (step.dur || 1)); });
+      p.parsed.steps.forEach((step, i) => { end = Math.max(end, i + (step.effDur || step.dur || 1)); });
       endBeat = Math.max(endBeat, end);
       return { st: p.st, parsed: p.parsed, next: 0, uiStep: -1, msgStep: -1 };
     });
@@ -4289,7 +4387,7 @@
       if (cw) cw.style.display = "";
     },
     frame() {},
-    _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, parseMini, applyMini, isMini: () => mini, parseMidiOutMode, isMidiOutMode: () => midiOutMode,
+    _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, annotateTies, parseMini, applyMini, isMini: () => mini, parseMidiOutMode, isMidiOutMode: () => midiOutMode,
       beatState: () => ({ latched: beatLatched, latchedCursor: beatLatchedCursor, queued: beatQueuedCursor, timer: beatTimer !== null }),
       getVolume: () => volumePct, setVolume,
       getLite: () => ({ forced: liteForced, level: liteLevel }), setLiteForced, initialLiteLevel, getWorkerCount: () => playback ? playback.targets.filter(t => t.worker).length : 0, workerSrc: SET_WORKER_SRC,
