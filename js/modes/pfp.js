@@ -13,27 +13,30 @@
    * 面の並びは共通: top(u+d,v) bottom(u+d+w,v) right(u,v+d)
    * front(u+d,v+d) left(u+d+w,v+d) back(u+d+w+d,v+d)
    */
-  // humanoid.custom.geo.json の bone/cube そのまま: origin/size/uv/pivot/inflate
+  // d_player.geo.json の面UVと照合済み（3Dは同geoをそのまま描画）: origin/size/uv/pivot/inflate
   // pos は cube 中心 x/z と底面 y（inflate 分だけ下がる）
   const PARTS = {
     head:      { box: [0, 0, 8, 8, 8],    size: [8, 8, 8],    pos: [0, 24, 0],     pivot: [0, 24, 0] },
-    hat:       { box: [32, 0, 8, 8, 8],   size: [8, 8, 8],    pos: [0, 24, 0],     pivot: [0, 24, 0], overlay: true, inflate: 0.5 },
+    hat:       { box: [32, 0, 8, 8, 8],   size: [8, 8, 8],    pos: [0, 24, 0],     pivot: [0, 24, 0], overlay: true, inflate: 0.25 },
     body:      { box: [16, 16, 8, 12, 4], size: [8, 12, 4],   pos: [0, 12, 0],     pivot: [0, 24, 0] },
     bodyOver:  { box: [16, 32, 8, 12, 4], size: [8, 12, 4],   pos: [0, 12, 0],     pivot: [0, 24, 0], overlay: true, inflate: 0.25 },
-    armR:      { box: [40, 16, 4, 12, 4], size: [4, 12, 4],   pos: [-6, 12, 0],    pivot: [-5, 22, 0] },
-    armROver:  { box: [40, 32, 4, 12, 4], size: [4, 12, 4],   pos: [-6, 12, 0],    pivot: [-5, 22, 0], overlay: true, inflate: 0.25 },
-    armL:      { box: [32, 48, 4, 12, 4], size: [4, 12, 4],   pos: [6, 12, 0],     pivot: [5, 22, 0] },
+    armR:      { box: [40, 16, 4, 12, 4], size: [4, 12, 4],   pos: [-6, 12, 0],    pivot: [-5, 22, 0] , frontW: 3},
+    armROver:  { box: [40, 32, 4, 12, 4], size: [4, 12, 4],   pos: [-6, 12, 0],    pivot: [-5, 22, 0], overlay: true, inflate: 0.25 , frontW: 3},
+    armL:      { box: [32, 48, 4, 12, 4], size: [4, 12, 4],   pos: [6, 12, 0],     pivot: [5, 22, 0] , frontW: 3},
     armLOver:  { box: [48, 48, 4, 12, 4], size: [4, 12, 4],   pos: [6, 12, 0],     pivot: [5, 22, 0], overlay: true, inflate: 0.25 },
     legR:      { box: [0, 16, 4, 12, 4],  size: [4, 12, 4],   pos: [-1.9, 0, 0],   pivot: [-1.9, 12, 0] },
     legROver:  { box: [0, 32, 4, 12, 4],  size: [4, 12, 4],   pos: [-1.9, 0, 0],   pivot: [-1.9, 12, 0], overlay: true, inflate: 0.25 },
     legL:      { box: [16, 48, 4, 12, 4], size: [4, 12, 4],   pos: [1.9, 0, 0],    pivot: [1.9, 12, 0] },
     legLOver:  { box: [0, 48, 4, 12, 4],  size: [4, 12, 4],   pos: [1.9, 0, 0],    pivot: [1.9, 12, 0], overlay: true, inflate: 0.25 },
   };
-  // 2D正面の貼り付け先 [x, y]（16x32のキャラ空間、腕4px前提）
+  // 2D正面の貼り付け先 [x, y, w, h]（16幅、頭頂y=0。寸法はd_player.geo準拠:
+  // 体幅6・腕2.75×10・脚3×10.75・頭は体に1px重なる）
   const FRONT2D = {
-    head: [4, 0], hat: [4, 0], body: [4, 8], bodyOver: [4, 8],
-    armR: [0, 8], armROver: [0, 8], armL: [12, 8], armLOver: [12, 8],
-    legR: [4.1, 20], legROver: [4.1, 20], legL: [7.9, 20], legLOver: [7.9, 20],
+    head: [4, 0, 8, 8], hat: [4, 0, 8, 8], body: [5, 9, 6, 8], bodyOver: [5, 9, 6, 8],
+    armR: [2.33, 9.33, 2.75, 10], armROver: [2.33, 9.33, 2.75, 10],
+    armL: [10.92, 9.33, 2.75, 10], armLOver: [10.92, 9.33, 2.75, 10],
+    legR: [5.05, 17, 3, 10.75], legROver: [5.05, 17, 3, 10.75],
+    legL: [7.95, 17, 3, 10.75], legLOver: [7.95, 17, 3, 10.75],
   };
   function faceUV(box, face) {
     const [u, v, w, h, d] = box;
@@ -138,8 +141,8 @@
   // キャラ空間(16x32)のうち切り取る矩形
   function cropRect() {
     if (S.crop === 'face') return { x: 3, y: -1, w: 10, h: 10 };
-    if (S.crop === 'upper') return { x: -1, y: -1, w: 18, h: 18 };
-    return { x: -1, y: -1, w: 18, h: 34 };
+    if (S.crop === 'upper') return { x: -1, y: -1, w: 18, h: 19 };
+    return { x: -1, y: -1, w: 18, h: 30 };
   }
   // 顔アップ: 後頭部を左右反転して少し大きく後ろに敷くと、髪の側面が
   // 顔の両脇に覗いて立体感が出る（参考実装のアイコン生成方式）
@@ -180,15 +183,14 @@
       'legROver', 'legLOver', 'armROver', 'armLOver', 'bodyOver', 'hat'];
     for (const name of order) {
       const p = PARTS[name];
-      const [su, sv, sw, sh] = faceUV(p.box, 'front');
-      let [dx, dy] = FRONT2D[name];
-      let dw = sw;
-      if (S.slim && name.startsWith('arm')) { dw = 3; if (name.startsWith('armR')) dx += 1; }
+      let [su, sv, sw, sh] = faceUV(p.box, 'front');
+      if (p.frontW) sw = p.frontW; // d_playerの腕正面は3px幅
+      let [dx, dy, dw, dh] = FRONT2D[name];
       // オーバーレイは geo の inflate 分だけ大きく
       const grow = p.inflate || 0;
       ctx.drawImage(S.skin, su, sv, sw, sh,
         ox + (dx - grow) * unit, oy + (dy - grow) * unit,
-        (dw + grow * 2) * unit, (sh + grow * 2) * unit);
+        (dw + grow * 2) * unit, (dh + grow * 2) * unit);
     }
   }
 
@@ -367,6 +369,122 @@
     return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
   }
 
+
+  /* ---------- d_player.geo.json（3Dモデルそのもの） ----------
+   * bone階層・cube origin/size/inflate・面ごとのUV（uv_size符号/uv_rotation含む）
+   * をそのまま描画する。正面は north 面（-z側）なので描画時にz反転する。
+   */
+  const D_PLAYER_GEO = [{"name":"root","pivot":[0,0,0]},{"name":"waist","parent":"root","pivot":[0,12,0]},{"name":"body","parent":"waist","pivot":[0,24,0],"cubes":[{"origin":[-3,11,-2],"size":[6,8,4],"uv":{"north":{"uv":[20,20],"uv_size":[8,12]},"east":{"uv":[16,20],"uv_size":[4,12]},"south":{"uv":[32,20],"uv_size":[8,12]},"west":{"uv":[28,20],"uv_size":[4,12]},"up":{"uv":[20,20],"uv_size":[8,-4]},"down":{"uv":[36,20],"uv_size":[-8,-4]}}},{"origin":[-1,19,-2],"size":[2,2,3.5],"uv":{"north":{"uv":[0,2],"uv_size":[2,2]},"east":{"uv":[4,0],"uv_size":[4,2]},"south":{"uv":[0,0],"uv_size":[2,2]},"west":{"uv":[4,2],"uv_size":[4,2]},"up":{"uv":[4,4],"uv_size":[-2,-4]}}},{"origin":[-1,19,-2],"size":[2,2,3.5],"uv":{"north":{"uv":[11,14],"uv_size":[2,2]},"east":{"uv":[21,16],"uv_size":[2,4],"uv_rotation":270},"south":{"uv":[23,19],"uv_size":[2,2]},"west":{"uv":[25,16],"uv_size":[2,4],"uv_rotation":270},"up":{"uv":[25,20],"uv_size":[-2,-4]},"down":{"uv":[25,20],"uv_size":[-2,-4]}},"inflate":-0.05}]},{"name":"jacket","parent":"body","pivot":[0,0,0],"cubes":[{"origin":[-3,11,-2],"size":[6,8,4],"uv":{"north":{"uv":[20,36],"uv_size":[8,12]},"east":{"uv":[16,36],"uv_size":[4,12]},"south":{"uv":[32,36],"uv_size":[8,12]},"west":{"uv":[28,36],"uv_size":[4,12]},"up":{"uv":[28,36],"uv_size":[-8,-4]},"down":{"uv":[36,36],"uv_size":[-8,-4]}},"inflate":0.25}]},{"name":"head","parent":"body","pivot":[0,24,0],"cubes":[{"origin":[-4,20,-4],"size":[8,8,8],"uv":{"north":{"uv":[8,8],"uv_size":[8,8]},"east":{"uv":[0,8],"uv_size":[8,8]},"south":{"uv":[24,8],"uv_size":[8,8]},"west":{"uv":[16,8],"uv_size":[8,8]},"up":{"uv":[8,0],"uv_size":[8,8]},"down":{"uv":[16,8],"uv_size":[8,-8]}}},{"origin":[-4,20,-4],"size":[8,8,8],"uv":{"north":{"uv":[40,8],"uv_size":[8,8]},"east":{"uv":[32,8],"uv_size":[8,8]},"south":{"uv":[56,8],"uv_size":[8,8]},"west":{"uv":[48,8],"uv_size":[8,8]},"up":{"uv":[40,0],"uv_size":[8,8]},"down":{"uv":[48,8],"uv_size":[8,-8]}},"inflate":0.25}]},{"name":"front","parent":"head","pivot":[0,25,-4],"cubes":[{"origin":[-3.75,23.5,-4.25],"size":[4,3,0],"uv":{"north":{"uv":[40,10],"uv_size":[4,3]}},"pivot":[-1.25,25,-4.25],"rotation":[-10,0,5]},{"origin":[-0.25,23.5,-4.25],"size":[4,3,0],"uv":{"north":{"uv":[44,10],"uv_size":[4,3]}},"pivot":[1.25,25,-4.25],"rotation":[-10,0,-5]}]},{"name":"front_right","parent":"front","pivot":[-2.55815,25.01739,-3.69888],"cubes":[{"origin":[-4.97929,17.48206,-4.99098],"size":[2,8,2],"uv":{"north":{"uv":[5,8],"uv_size":[2,8]},"east":{"uv":[5,8],"uv_size":[-2,8]},"south":{"uv":[1,8],"uv_size":[2,8]},"west":{"uv":[7,8],"uv_size":[2,8]},"up":{"uv":[10,6],"uv_size":[-2,2]},"down":{"uv":[18,2],"uv_size":[-2,-2]}},"pivot":[-3.55815,23.01739,-3.69888],"rotation":[-8.23052,46.55847,-14.62771]},{"origin":[-3.74572,23.47037,-5.13268],"size":[2,4,2],"uv":{"north":{"uv":[9,8],"uv_size":[2,4]},"east":{"uv":[5,8],"uv_size":[2,4]},"south":{"uv":[12,4],"uv_size":[-2,4]},"west":{"uv":[11,8],"uv_size":[2,4]},"up":{"uv":[10,8],"uv_size":[-2,-2]},"down":{"uv":[9,14],"uv_size":[-2,-2]}},"pivot":[-2.74572,25.47037,-4.13268],"rotation":[-20.67593,15.64471,39.56597]},{"origin":[-3.74572,23.47037,-5.13268],"size":[2,4,2],"uv":{"north":{"uv":[40,8],"uv_size":[2,4]},"east":{"uv":[36,8],"uv_size":[2,4]},"south":{"uv":[43,4],"uv_size":[-2,4]},"west":{"uv":[42,8],"uv_size":[2,4]},"up":{"uv":[41,8],"uv_size":[-2,-2]},"down":{"uv":[40,14],"uv_size":[-2,-2]}},"inflate":0.25,"pivot":[-2.74572,25.47037,-4.13268],"rotation":[-20.67593,15.64471,39.56597]}]},{"name":"front_left","parent":"front","pivot":[2.74572,25.47037,-4.13268],"cubes":[{"origin":[1.74572,23.47037,-5.13268],"size":[2,4,2],"uv":{"north":{"uv":[13,8],"uv_size":[2,4]},"east":{"uv":[11,8],"uv_size":[2,4]},"south":{"uv":[14,2],"uv_size":[2,4]},"west":{"uv":[17,8],"uv_size":[2,4]},"up":{"uv":[14,6],"uv_size":[2,2]},"down":{"uv":[15,14],"uv_size":[2,-2]}},"pivot":[2.74572,25.47037,-4.13268],"rotation":[-20.67593,-15.64471,-39.56597]},{"origin":[1.74572,23.47037,-5.13268],"size":[2,4,2],"uv":{"north":{"uv":[46,8],"uv_size":[2,4]},"east":{"uv":[44,8],"uv_size":[2,4]},"south":{"uv":[47,2],"uv_size":[2,4]},"west":{"uv":[50,8],"uv_size":[2,4]},"up":{"uv":[47,6],"uv_size":[2,2]},"down":{"uv":[48,14],"uv_size":[2,-2]}},"inflate":0.25,"pivot":[2.74572,25.47037,-4.13268],"rotation":[-20.67593,-15.64471,-39.56597]},{"origin":[2.97929,17.48206,-4.99098],"size":[2,8,2],"uv":{"north":{"uv":[17,8],"uv_size":[2,8]},"east":{"uv":[15,8],"uv_size":[2,8]},"south":{"uv":[21,8],"uv_size":[2,8]},"west":{"uv":[19,8],"uv_size":[2,8]},"up":{"uv":[16,8],"uv_size":[-2,-2]},"down":{"uv":[22,2],"uv_size":[2,-2]}},"pivot":[3.55815,23.01739,-3.69888],"rotation":[-8.23052,-46.55847,14.62771]}]},{"name":"hair","parent":"head","pivot":[0,20,0],"cubes":[{"origin":[-3,27.25,-3],"size":[6,2,6],"uv":{"north":{"uv":[49,0],"uv_size":[6,1]},"east":{"uv":[49,1],"uv_size":[-1,6],"uv_rotation":270},"south":{"uv":[55,7],"uv_size":[-6,1]},"west":{"uv":[55,1],"uv_size":[1,6],"uv_rotation":90},"up":{"uv":[55,7],"uv_size":[-6,-6]}},"inflate":0.25},{"origin":[-3,27.25,-3],"size":[6,2,6],"uv":{"north":{"uv":[9,7],"uv_size":[6,1]},"east":{"uv":[8,1],"uv_size":[1,6],"uv_rotation":270},"south":{"uv":[15,0],"uv_size":[-6,1]},"west":{"uv":[15,1],"uv_size":[1,6],"uv_rotation":90},"up":{"uv":[9,7],"uv_size":[6,-6]},"down":{"uv":[9,7],"uv_size":[6,-6]}}}]},{"name":"left","parent":"hair","pivot":[4,26,0],"cubes":[{"origin":[3.25,21,-3],"size":[2,6,6],"uv":{"north":{"uv":[1,9],"uv_size":[2,6]},"south":{"uv":[5,9],"uv_size":[2,6]},"west":{"uv":[17,9],"uv_size":[6,6]},"up":{"uv":[17,8],"uv_size":[6,1],"uv_rotation":270},"down":{"uv":[23,15],"uv_size":[-6,1],"uv_rotation":270}},"pivot":[4.25,24,0],"rotation":[0,0,-12.5]},{"origin":[3.25,21,-3],"size":[2,6,6],"uv":{"north":{"uv":[48,9],"uv_size":[2,6]},"south":{"uv":[56,9],"uv_size":[2,6]},"west":{"uv":[50,9],"uv_size":[6,6]},"up":{"uv":[56,9],"uv_size":[-6,-1],"uv_rotation":270},"down":{"uv":[56,16],"uv_size":[-6,-1],"uv_rotation":270}},"inflate":0.25,"pivot":[4.25,24,0],"rotation":[0,0,-5]}]},{"name":"right","parent":"hair","pivot":[-4,26,0],"cubes":[{"origin":[-5.25,21,-3],"size":[2,6,6],"uv":{"north":{"uv":[31,9],"uv_size":[-2,6]},"east":{"uv":[1,9],"uv_size":[6,6]},"south":{"uv":[27,9],"uv_size":[-2,6]},"up":{"uv":[7,10],"uv_size":[-6,-1],"uv_rotation":270},"down":{"uv":[7,16],"uv_size":[-6,-1],"uv_rotation":90}},"pivot":[-4.25,24,0],"rotation":[0,0,12.5]},{"origin":[-5.25,21,-3],"size":[2,6,6],"uv":{"north":{"uv":[40,8.8],"uv_size":[-2,6]},"east":{"uv":[32,8.8],"uv_size":[6,6]},"south":{"uv":[64,8.8],"uv_size":[-2,6]},"up":{"uv":[32,8.8],"uv_size":[6,-1],"uv_rotation":270},"down":{"uv":[38,15.8],"uv_size":[-6,-1],"uv_rotation":90}},"inflate":0.25,"pivot":[-4.25,24,0],"rotation":[0,0,5]}]},{"name":"back","parent":"hair","pivot":[0,26,4],"cubes":[{"origin":[-3,21,3.25],"size":[6,6,2],"uv":{"east":{"uv":[32,9],"uv_size":[-1,6]},"south":{"uv":[25,9],"uv_size":[6,6]},"west":{"uv":[25,9],"uv_size":[-1,6]},"up":{"uv":[32,9],"uv_size":[-8,-1]},"down":{"uv":[31,16],"uv_size":[-6,-1],"uv_rotation":270}},"pivot":[0,24,4.25],"rotation":[12.5,0,0]},{"origin":[-3,21,3.25],"size":[6,6,2],"uv":{"east":{"uv":[64,9],"uv_size":[-1,6]},"south":{"uv":[57,9],"uv_size":[6,6]},"west":{"uv":[57,9],"uv_size":[-1,6]},"up":{"uv":[63,9],"uv_size":[-6,-1]},"down":{"uv":[63,16],"uv_size":[-6,-1]}},"inflate":0.25,"pivot":[0,24,4.25],"rotation":[5,0,0]}]},{"name":"ear","parent":"head","pivot":[0,27.75,0.25]},{"name":"right2","parent":"ear","pivot":[-3,27.75,-1.75],"rotation":[0,0,-15],"cubes":[{"origin":[-4,27.75,-2.75],"size":[2,2,1],"uv":[24,4]},{"origin":[-5,27.75,-2.25],"size":[3,3,1],"uv":[24,0]}]},{"name":"left2","parent":"ear","pivot":[3,27.75,-1.25],"rotation":[0,0,15],"cubes":[{"origin":[2,27.75,-2.25],"size":[3,3,1],"uv":[32,0],"mirror":true},{"origin":[2,27.75,-2.75],"size":[2,2,1],"uv":[30,4]}]},{"name":"cape","parent":"body","pivot":[0,24,3]},{"name":"leftArm","parent":"body","pivot":[4,17,0],"cubes":[{"origin":[2.28184,8.67384,-1.25],"size":[2.75,10,3],"uv":{"north":{"uv":[52,52],"uv_size":[4,12]},"east":{"uv":[48,52],"uv_size":[4,12]},"south":{"uv":[59,52],"uv_size":[3,12]},"west":{"uv":[56,52],"uv_size":[3,12]},"up":{"uv":[55,52],"uv_size":[-3,-4]},"down":{"uv":[58,52],"uv_size":[-3,-4]}},"inflate":0.25,"pivot":[3.43845,17.79116,0.25],"rotation":[0,0,-11]},{"origin":[2.9161,8.77507,-1.25],"size":[2.75,10,3],"uv":{"north":{"uv":[36,52],"uv_size":[3,12]},"east":{"uv":[32,52],"uv_size":[4,12]},"south":{"uv":[42,52],"uv_size":[4,12]},"west":{"uv":[39,52],"uv_size":[3,12]},"up":{"uv":[39,52],"uv_size":[-3,-4]},"down":{"uv":[42,52],"uv_size":[-3,-4]}},"pivot":[4.2911,13.77507,0.25],"rotation":[0,0,-9]}]},{"name":"leftItem","parent":"leftArm","pivot":[6,36,0]},{"name":"rightArm","parent":"body","pivot":[-4,17,0],"cubes":[{"origin":[-5.03184,8.67384,-1.25],"size":[2.75,10,3],"uv":{"north":{"uv":[44,36],"uv_size":[3,12]},"east":{"uv":[40,36],"uv_size":[4,12]},"south":{"uv":[47,36],"uv_size":[4,12]},"west":{"uv":[51,36],"uv_size":[3,12]},"up":{"uv":[47,36],"uv_size":[-3,-4]},"down":{"uv":[50,36],"uv_size":[-3,-4]}},"inflate":0.25,"pivot":[-3.43845,17.79116,0.25],"rotation":[0,0,11]},{"origin":[-5.6661,8.77507,-1.25],"size":[2.75,10,3],"uv":{"north":{"uv":[44,20],"uv_size":[3,12]},"east":{"uv":[40,20],"uv_size":[4,12]},"south":{"uv":[51,20],"uv_size":[-4,12]},"west":{"uv":[54,20],"uv_size":[-3,12]},"up":{"uv":[47,20],"uv_size":[-3,-4]},"down":{"uv":[50,20],"uv_size":[-3,-4]}},"pivot":[-4.2911,13.77507,0.25],"rotation":[0,0,9]}]},{"name":"rightItem","parent":"rightArm","pivot":[-5,10,0]},{"name":"leftLeg","parent":"root","pivot":[0.9,9,0],"cubes":[{"origin":[-0.05,0.25,-1.75],"size":[3,10.75,3.5],"uv":{"north":{"uv":[20,52],"uv_size":[4,12]},"east":{"uv":[16,52],"uv_size":[4,12]},"south":{"uv":[28,52],"uv_size":[4,12]},"west":{"uv":[24,52],"uv_size":[4,12]},"up":{"uv":[24,52],"uv_size":[-4,-4]},"down":{"uv":[28,52],"uv_size":[-4,-4]}},"inflate":0.01,"pivot":[1.8,6.75,0],"rotation":[0,0,2.5]},{"origin":[-0.05,0.25,-1.75],"size":[3,10.75,3.5],"uv":{"north":{"uv":[4,52],"uv_size":[4,12]},"east":{"uv":[0,52],"uv_size":[4,12]},"south":{"uv":[12,52],"uv_size":[4,12]},"west":{"uv":[8,52],"uv_size":[4,12]},"up":{"uv":[8,52],"uv_size":[-4,-4]},"down":{"uv":[12,52],"uv_size":[-4,-4]}},"inflate":0.25,"pivot":[1.8,6.75,0],"rotation":[0,0,2.5]}]},{"name":"rightLeg","parent":"root","pivot":[-0.9,9,0],"cubes":[{"origin":[-2.95,0.25,-1.75],"size":[3,10.75,3.5],"uv":{"north":{"uv":[4,20],"uv_size":[4,12]},"east":{"uv":[0,20],"uv_size":[4,12]},"south":{"uv":[16,20],"uv_size":[-4,12]},"west":{"uv":[8,20],"uv_size":[4,12]},"up":{"uv":[8,20],"uv_size":[-4,-4]},"down":{"uv":[12,20],"uv_size":[-4,-4]}},"inflate":0.01,"pivot":[-1.8,6.75,0],"rotation":[0,0,-2.5]},{"origin":[-2.95,0.25,-1.75],"size":[3,10.75,3.5],"uv":{"north":{"uv":[4,36],"uv_size":[4,12]},"east":{"uv":[0,36],"uv_size":[4,12]},"south":{"uv":[16,36],"uv_size":[-4,12]},"west":{"uv":[8,36],"uv_size":[4,12]},"up":{"uv":[8,36],"uv_size":[-4,-4]},"down":{"uv":[12,36],"uv_size":[-4,-4]}},"inflate":0.25,"pivot":[-1.8,6.75,0],"rotation":[0,0,-2.5]}]}];
+  const D2R = Math.PI / 180;
+  function eulerMat(rot) {
+    if (!rot) return M.ident();
+    return M.mul(M.rotZ(rot[2] * D2R), M.mul(M.rotY(rot[1] * D2R), M.rotX(rot[0] * D2R)));
+  }
+  function pivotMat(pivot, rot) {
+    if (!rot) return M.ident();
+    return M.mul(M.trans(pivot[0], pivot[1], pivot[2]),
+      M.mul(eulerMat(rot), M.trans(-pivot[0], -pivot[1], -pivot[2])));
+  }
+  // cube 1個分の頂点/UV/法線（面UV形式・box UV形式の両対応）
+  function geoCubeGeometry(cube) {
+    const inf = cube.inflate || 0;
+    const [ox, oy, oz] = cube.origin, [sx, sy, sz] = cube.size;
+    const x0 = ox - inf, x1 = ox + sx + inf, y0 = oy - inf, y1 = oy + sy + inf;
+    const z0 = oz - inf, z1 = oz + sz + inf;
+    // 面ごとの4隅（UV左上→右上→右下→左下に対応する順）
+    const corners = {
+      north: [[x0,y1,z0],[x1,y1,z0],[x1,y0,z0],[x0,y0,z0]],
+      south: [[x1,y1,z1],[x0,y1,z1],[x0,y0,z1],[x1,y0,z1]],
+      east:  [[x0,y1,z1],[x0,y1,z0],[x0,y0,z0],[x0,y0,z1]],
+      west:  [[x1,y1,z0],[x1,y1,z1],[x1,y0,z1],[x1,y0,z0]],
+      up:    [[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0]],
+      down:  [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]],
+    };
+    const normals = { north:[0,0,-1], south:[0,0,1], east:[-1,0,0],
+      west:[1,0,0], up:[0,1,0], down:[0,-1,0] };
+    let faceUVs;
+    if (Array.isArray(cube.uv)) {
+      // box UV形式: 寸法から面矩形を導出
+      const box = [cube.uv[0], cube.uv[1], sx, sy, sz];
+      const map = { north:'front', south:'back', east:'right', west:'left', up:'top', down:'bottom' };
+      faceUVs = {};
+      for (const [f, bf] of Object.entries(map)) {
+        const [u, v, w, h] = faceUV(box, bf);
+        faceUVs[f] = { uv: [u, v], uv_size: [w, h] };
+      }
+    } else faceUVs = cube.uv;
+    const pos = [], uv = [], norm = [], idx = [];
+    for (const [face, def] of Object.entries(faceUVs)) {
+      if (!corners[face]) continue;
+      let [u, v] = def.uv; let [uw, vh] = def.uv_size;
+      if (cube.mirror) { u += uw; uw = -uw; }
+      let pts = [[u, v], [u + uw, v], [u + uw, v + vh], [u, v + vh]];
+      const rot = def.uv_rotation || 0;
+      if (rot) {
+        const cx = u + uw / 2, cy = v + vh / 2, a = rot * D2R;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        pts = pts.map(([px, py]) => [cx + (px - cx) * ca - (py - cy) * sa,
+                                      cy + (px - cx) * sa + (py - cy) * ca]);
+      }
+      const base = pos.length / 3;
+      corners[face].forEach((vert, i) => {
+        pos.push(...vert); uv.push(pts[i][0] / 64, pts[i][1] / 64); norm.push(...normals[face]);
+      });
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+    return { pos, uv, norm, idx };
+  }
+  let geoBuffers = null;
+  function drawGeoModel(off, vp, cam) {
+    if (!geoBuffers) {
+      geoBuffers = [];
+      for (const bone of D_PLAYER_GEO) {
+        for (const cube of bone.cubes || []) {
+          const g = geoCubeGeometry(cube);
+          const mk = (arr, type) => { const b = gl.createBuffer();
+            gl.bindBuffer(type, b);
+            gl.bufferData(type, type === gl.ELEMENT_ARRAY_BUFFER ? new Uint16Array(arr) : new Float32Array(arr), gl.STATIC_DRAW);
+            return b; };
+          geoBuffers.push({ bone, cube, pos: mk(g.pos, gl.ARRAY_BUFFER),
+            uv: mk(g.uv, gl.ARRAY_BUFFER), norm: mk(g.norm, gl.ARRAY_BUFFER),
+            idx: mk(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length });
+        }
+      }
+    }
+    // ポーズは bone 回転に足す
+    const pose = {
+      head: [S.pitch * 0.3 / D2R, S.poseHead / D2R, 0],
+      body: [0, S.poseBody / D2R, 0],
+      rightArm: [S.poseArmR / D2R, 0, 0], leftArm: [S.poseArmL / D2R, 0, 0],
+      rightLeg: [S.poseLeg / D2R, 0, 0], leftLeg: [-S.poseLeg / D2R, 0, 0],
+    };
+    const world = {};
+    const boneWorld = (bone) => {
+      if (world[bone.name]) return world[bone.name];
+      const parent = bone.parent ? D_PLAYER_GEO.find(b => b.name === bone.parent) : null;
+      const pw = parent ? boneWorld(parent) : M.ident();
+      const rot = [0, 1, 2].map(i => (bone.rotation ? bone.rotation[i] : 0) +
+        (pose[bone.name] ? pose[bone.name][i] : 0));
+      world[bone.name] = M.mul(pw, pivotMat(bone.pivot, rot.some(v => v) ? rot : null));
+      return world[bone.name];
+    };
+    // 正面(north=-z)をカメラ側へ: z反転（xはそのまま=左腕が画面右）
+    const base = M.mul(off, [1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,0,1]);
+    for (const item of geoBuffers) {
+      const model = M.mul(base, M.mul(boneWorld(item.bone),
+        item.cube.rotation ? pivotMat(item.cube.pivot || item.bone.pivot, item.cube.rotation) : M.ident()));
+      const bind = (buf, attr, size) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        const loc = gl.getAttribLocation(glProg, attr);
+        gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0); };
+      bind(item.pos, 'aPos', 3); bind(item.uv, 'aUV', 2); bind(item.norm, 'aNorm', 3);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, item.idx);
+      gl.uniformMatrix4fv(gl.getUniformLocation(glProg, 'uModel'), false, model);
+      gl.uniformMatrix4fv(gl.getUniformLocation(glProg, 'uMVP'), false, M.mul(vp, model));
+      gl.uniform3fv(gl.getUniformLocation(glProg, 'uCam'), cam);
+      gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_SHORT, 0);
+    }
+  }
+
   function render3D(canvas, size, timeMs) {
     if (!gl) return;
     const W = size, H = size;
@@ -387,7 +505,7 @@
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-    const targetY = S.crop === 'face' ? 27 : S.crop === 'upper' ? 20 : 16;
+    const targetY = S.crop === 'face' ? 24 : S.crop === 'upper' ? 19 : 14;
     const dist = S.dist / S.scale;
     const cam = [
       Math.sin(S.yaw) * Math.cos(S.pitch) * dist,
@@ -412,23 +530,7 @@
     gl.uniform1f(gl.getUniformLocation(glProg, 'uRim'), S.rim);
     gl.uniform3fv(gl.getUniformLocation(glProg, 'uRimCol'), hexRgb(S.bg2));
 
-    const bodyM = M.mul(off, M.mul(M.trans(0, 12, 0), M.rotY(S.poseBody)));
-    const local = (parent, pivot, rot, pos) => M.mul(parent,
-      M.mul(M.trans(pivot[0], pivot[1] - 12, pivot[2]),
-        M.mul(rot, M.trans(pos[0] - pivot[0], pos[1] - pivot[1], pos[2] - pivot[2]))));
-    const headM = local(bodyM, PARTS.head.pivot, M.mul(M.rotY(S.poseHead), M.rotX(S.pitch * 0.3)), PARTS.head.pos);
-    const armRM = local(bodyM, PARTS.armR.pivot, M.rotX(S.poseArmR), PARTS.armR.pos);
-    const armLM = local(bodyM, PARTS.armL.pivot, M.rotX(S.poseArmL), PARTS.armL.pos);
-    const legRM = local(M.mul(off, M.trans(0, 12, 0)), PARTS.legR.pivot, M.rotX(S.poseLeg), PARTS.legR.pos);
-    const legLM = local(M.mul(off, M.trans(0, 12, 0)), PARTS.legL.pivot, M.rotX(-S.poseLeg), PARTS.legL.pos);
-    const bodyLocal = M.mul(bodyM, M.trans(0, -12, 0));
-    const draws = [
-      ['legR', legRM], ['legL', legLM], ['body', bodyLocal],
-      ['armR', armRM], ['armL', armLM], ['head', headM],
-      ['legROver', legRM], ['legLOver', legLM], ['bodyOver', bodyLocal],
-      ['armROver', armRM], ['armLOver', armLM], ['hat', headM],
-    ];
-    for (const [name, m] of draws) drawPart(name, m, vp, cam);
+    drawGeoModel(off, vp, cam);
 
     // ポストプロセス
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -757,6 +859,6 @@
       const cw = $('canvas-wrap'); if (cw) cw.style.display = '';
     },
     frame() {},
-    _test: { PARTS, FRONT2D, faceUV, cropRect, boxGeometry, normalizeSkin, makeSampleSkin, S },
+    _test: { PARTS, FRONT2D, faceUV, cropRect, boxGeometry, normalizeSkin, makeSampleSkin, S, D_PLAYER_GEO, geoCubeGeometry },
   };
 })();
