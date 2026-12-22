@@ -2057,13 +2057,15 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
 
     const stage = el(`<div class="pfp-stage"></div>`);
     stageEl = stage;
-    canvas2d = el(`<canvas width="512" height="512" style="width:100%;height:100%;display:block;image-rendering:pixelated;"></canvas>`);
-    canvas3d = el(`<canvas width="512" height="512" style="width:100%;height:100%;display:none;"></canvas>`);
-    canvasPost = el(`<canvas width="512" height="512" style="position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated;pointer-events:none;"></canvas>`);
+    canvas2d = el(`<canvas width="1024" height="1024" style="width:100%;height:100%;display:block;"></canvas>`);
+    canvas3d = el(`<canvas width="1024" height="1024" style="width:100%;height:100%;display:none;"></canvas>`);
+    // pixelated表示だと高解像度で描いてもジャギるので付けない（スキンのドットはNEARESTで保持）
+    canvasPost = el(`<canvas width="1024" height="1024" style="position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;"></canvas>`);
     // 上級モード専用オーバーレイ（グリッド/選択枠/ギズモ/コンパス。書き出しには入らない）
     canvasOverlay = el(`<canvas width="512" height="512" style="position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;"></canvas>`);
     stage.appendChild(canvas2d); stage.appendChild(canvas3d);
     stage.appendChild(canvasPost); stage.appendChild(canvasOverlay);
+    window.addEventListener('resize', () => requestRender()); // DPR/表示サイズ変化で解像度追従
     left.appendChild(stage);
     statusEl = el(`<div class="pfp-status" style="font-size:12px;color:var(--pfp-label);min-height:16px;text-align:center;"></div>`);
     left.appendChild(statusEl);
@@ -2648,8 +2650,29 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     renderQueued = true;
     requestAnimationFrame((t) => { renderQueued = false; frame(t); });
   }
+  // プレビュー解像度: 表示サイズ×DPR（最低1.5倍のスーパーサンプリング、上限2倍/2048px）。
+  // 512固定だと760px表示で拡大されて画質が低く見えた。FBO/ポストも同サイズで描く。
+  function previewRenderSize(cssWidth, dpr) {
+    const scale = Math.min(2, Math.max(1.5, dpr || 1));
+    return Math.max(1024, Math.min(2048, Math.round((cssWidth || 512) * scale)));
+  }
+  function syncPreviewSize() {
+    if (!stageEl || !canvas2d) return;
+    const css = stageEl.clientWidth || 512;
+    const size = previewRenderSize(css, window.devicePixelRatio);
+    for (const c of [canvas2d, canvas3d, canvasPost]) {
+      if (c && c.width !== size) { c.width = size; c.height = size; }
+    }
+    // オーバーレイは線・文字の太さ基準があるのでDPR分だけ（スーパーサンプルなし）
+    const osize = Math.max(512, Math.min(1536,
+      Math.round(css * Math.min(2, Math.max(1, window.devicePixelRatio || 1)))));
+    if (canvasOverlay && canvasOverlay.width !== osize) {
+      canvasOverlay.width = osize; canvasOverlay.height = osize;
+    }
+  }
   function frame(t) {
     if (!active) return;
+    syncPreviewSize();
     if (S.mode === '2d') {
       render2D(canvas2d.getContext('2d'), canvas2d.width);
       compositePost(canvasPost.getContext('2d'), canvasPost.width, canvas2d);
@@ -2688,6 +2711,6 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       pickBoneAt, selectedRootBoneNames, setEditorView: (v) => { editorView = v; }, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, applyBoneWorldDelta, setBoneVisible, resetBones, undoBoneEdits, redoBoneEdits, beginBoneHistory, endBoneHistory, historySizes: () => ({ undo: undoStack.length, redo: redoStack.length }), validateShaderCode, compileShaderProgram, SHADER_PRESETS, M, eulerMat, pivotMat, cubePivot, cubeWorldMatrix, transformPoint,
       defaultCam, sanitizeCam, activeCam, resolveRenderCam, cameraBasis, panCamera,
       CAM_PITCH_MAX, clampCamPitch, wrapCamYaw, BONE_LIMITS, setPanTool, getPanTool: () => panTool, getSpaceHeld: () => spaceHeld,
-      editorCamPivot: () => editorView ? editorView.pivotModel : null },
+      editorCamPivot: () => editorView ? editorView.pivotModel : null, previewRenderSize },
   };
 })();
