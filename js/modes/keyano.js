@@ -1468,6 +1468,37 @@
     buildSets();
   }
 
+
+  // ---------- スマホ対応: マルチタッチパッド ----------
+  // 同じパッドを複数指で押しても、最後の指が離れるまで離鍵しない。
+  // pointerleaveは使わない（キャプチャ中は外へ滑ってもup/cancelで確実に離れる）。
+  function bindPad(b, st, k) {
+    if (!st._padPointers) st._padPointers = [new Set(), new Set(), new Set(), new Set()];
+    const ids = st._padPointers[k];
+    b.addEventListener("pointerdown", e => {
+      e.preventDefault();
+      unlockAudio(); // iOS等の自動再生制限: 最初のタップでAudioContextを起こす
+      try { b.setPointerCapture(e.pointerId); } catch (_) {}
+      const first = ids.size === 0;
+      ids.add(e.pointerId);
+      if (first) press(st, k);
+    });
+    const end = e => {
+      if (!ids.delete(e.pointerId)) return;
+      if (ids.size === 0) release(st, k);
+    };
+    b.addEventListener("pointerup", end);
+    b.addEventListener("pointercancel", end);
+    b.addEventListener("lostpointercapture", end);
+    b.addEventListener("contextmenu", e => e.preventDefault()); // 長押しメニュー防止
+  }
+  function unlockAudio() {
+    try {
+      ensureCtx();
+      if (ctx && ctx.state === "suspended") ctx.resume();
+    } catch (_) {}
+  }
+
   // ---------- セットの構築 ----------
   function buildSets() {
     sets.forEach(st => stopScoreSet(st));
@@ -1542,11 +1573,7 @@
         b.className = "kp-pk";
         b.style.cssText = "height:90px;font-size:14px;background:" + LANE_COLORS[k] + ";color:" + PAD_TEXT[k] + ";border:none;border-radius:12px;";
         b.innerHTML = "キー" + (k + 1) + "<br><span style='font-size:12px;'>" + LABELS[k] + "</span><br><span class='kp-lab' style='font-size:12px;'></span>";
-        b.addEventListener("pointerdown", e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} press(st, k); });
-        b.addEventListener("pointerup", () => release(st, k));
-        b.addEventListener("pointercancel", () => release(st, k));
-        b.addEventListener("lostpointercapture", () => release(st, k));
-        b.addEventListener("pointerleave", () => release(st, k));
+        bindPad(b, st, k);
         pads.appendChild(b);
       }
       box.appendChild(pads);
@@ -1583,6 +1610,7 @@
       box.appendChild(buildScoreBox(st, s));
       // セット数によらず同じ表示形式: レーン表示 + カードをセットごとに並べる
       const unit = document.createElement("div");
+      unit.className = "kp-unit";
       unit.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:16px;flex:0 1 340px;min-width:min(300px,100%);max-width:100%;box-sizing:border-box;";
       unit.appendChild(buildLaneView(st));
       unit.appendChild(box);
@@ -1658,6 +1686,7 @@
       masterGain.gain.value = volumePct / 100;
       masterGain.connect(ctx.destination);
     }
+    if (ctx.state === "suspended") { try { ctx.resume(); } catch (_) {} }
     return ctx;
   }
   function setVolume(pct, persist) {
@@ -1917,6 +1946,7 @@
       const wasHeld = st.held.some(Boolean);
       st.laneBlocks.forEach((_, k) => laneOnChange(st, k, false));
       st.held = [false, false, false, false];
+      if (st._padPointers) st._padPointers.forEach(x => x.clear());
       if (st.el) st.el.querySelectorAll(".kp-pk").forEach(b => { b.style.transform = ""; });
       show(st);
       if (wasHeld) stopNote(st); // 強制停止ではなく通常リリース（延長中なら鳴り切る）
@@ -1929,6 +1959,7 @@
     sets.forEach(st => {
       st.laneBlocks.forEach((_, k) => laneOnChange(st, k, false));
       st.held = [false, false, false, false];
+      if (st._padPointers) st._padPointers.forEach(x => x.clear());
       if (st.el) st.el.querySelectorAll(".kp-pk").forEach(b => { b.style.transform = ""; });
       show(st);
       stopNote(st, true);
@@ -3125,11 +3156,7 @@
       b.type = "button";
       b.className = "kp-lpad";
       b.style.cssText = "height:72px;border:none;border-radius:12px;background:" + LANE_COLORS[k] + ";touch-action:none;";
-      b.addEventListener("pointerdown", e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} press(st, k); });
-      b.addEventListener("pointerup", () => release(st, k));
-      b.addEventListener("pointercancel", () => release(st, k));
-      b.addEventListener("lostpointercapture", () => release(st, k));
-      b.addEventListener("pointerleave", () => release(st, k));
+      bindPad(b, st, k);
       pads.appendChild(b);
     }
     view.appendChild(kb);
@@ -4368,6 +4395,75 @@
     document.head.appendChild(style);
   })();
 
+
+  // ---------- スマホ対応 ----------
+  // index.html側にviewportが無くても効くよう、無ければここで足す
+  // （ユーザー拡大は殺さない。パッドのズーム/スクロールはtouch-actionで止める）
+  (function ensureViewport() {
+    let m = document.querySelector('meta[name="viewport"]');
+    if (!m) {
+      m = document.createElement("meta");
+      m.name = "viewport";
+      m.content = "width=device-width, initial-scale=1, viewport-fit=cover";
+      document.head.appendChild(m);
+    } else if (!/width\s*=/.test(m.content || "")) {
+      m.content = (m.content ? m.content + ", " : "") + "width=device-width, initial-scale=1, viewport-fit=cover";
+    }
+  })();
+  (function injectMobileCss() {
+    const style = document.createElement("style");
+    style.id = "kp-mobile-css";
+    style.textContent = [
+      // パッド: スクロール/ズーム/長押し選択/コールアウトを全部止める
+      ".kp-lpad, .kp-pk { touch-action:none !important; user-select:none !important; -webkit-user-select:none !important; -webkit-touch-callout:none !important; -webkit-tap-highlight-color:transparent; }",
+      "#keyano-panel { touch-action:manipulation; -webkit-tap-highlight-color:transparent; }",
+      "body.kp-active { overscroll-behavior:contain; }",
+      // タッチ端末: 押しやすい大きさ。入力欄16pxでiOSのフォーカス時自動ズームを防ぐ
+      "@media (pointer: coarse) {",
+      "  #keyano-panel button:not(.kp-pk):not(.kp-lpad) { min-height:44px; padding:8px 14px; }",
+      "  #keyano-panel button:not(.kp-pk):not(.kp-lpad):hover { transform:none; }",
+      "  #keyano-panel input[type=text], #keyano-panel input[type=number], #keyano-panel select, #keyano-panel textarea { font-size:16px !important; min-height:40px; }",
+      "  #keyano-panel input[type=checkbox] { width:20px; height:20px; }",
+      "  #keyano-panel input[type=range] { height:32px; }",
+      "  #keyano-panel label { min-height:40px; display:inline-flex; align-items:center; gap:4px; }",
+      "  .kp-lpad { height:84px !important; }",
+      "}",
+      // スマホ幅: ピアノ（メイン）を先に、サイドバー（ストア/設定/MIDI）は下へ
+      "@media (max-width: 640px) {",
+      "  .kp-layout { flex-direction:column !important; gap:10px !important; }",
+      "  .kp-main { order:-1; width:100% !important; }",
+      "  .kp-sidebar { flex:none !important; width:100% !important; position:static !important; max-height:none !important; overflow:visible !important; }",
+      "  #kp-sets { gap:10px !important; overflow-x:visible !important; }",
+      "  #kp-sets > .kp-unit { flex:1 1 100% !important; min-width:0 !important; width:100% !important; gap:8px !important; }",
+      "  .kp-lane-view { width:100% !important; }",
+      "  .kp-lane-kb { height:64px !important; }",
+      "  .kp-lane-cv { height:30dvh !important; min-height:180px !important; }",
+      "  .kp-card { width:100% !important; padding:10px !important; }",
+      "  .kp-note { font-size:22px !important; }",
+      "  .kp-store input[type=text] { flex:1 1 140px; min-width:0; }",
+      "}",
+      // miniをスマホで: セットは横スクロール（スナップ付き）、パッドは大きく
+      "@media (max-width: 640px) {",
+      "  body.kp-mini #kp-sets { scroll-snap-type:x mandatory; }",
+      "  body.kp-mini #kp-sets > div { flex:1 0 min(86vw, 340px) !important; min-width:min(86vw, 340px) !important; scroll-snap-align:start; }",
+      "  body.kp-mini .kp-lane-cv { height:24dvh !important; min-height:140px !important; }",
+      "  body.kp-mini .kp-lpad { height:76px !important; }",
+      "  body.kp-mini .kp-store { width:100% !important; }",
+      "}",
+    ].join("\n");
+    document.head.appendChild(style);
+  })();
+  // URLバーの出入り・回転で高さが変わったら譜面/ロールの寸法を取り直す
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", () => {
+      if (!active) return;
+      sizeLaneCanvases(); sizeScoreViews();
+    });
+  }
+  window.addEventListener("orientationchange", () => {
+    setTimeout(() => { if (active) { sizeLaneCanvases(); sizeScoreViews(); } }, 250);
+  });
+
   // ---------- miniモード（#piano&mini） ----------
   // 譜面・キー（パッド）・ロール（レーン）・譜面ストアだけを出すコンパクト表示。
   // ヘッダーやセット設定（スケール/移調/BPM/キー割り当て等）は隠す。
@@ -4494,6 +4590,7 @@
     id: "keyano",
     enter() {
       active = true;
+      document.body.classList.add("kp-active");
       applyMini();
       sizeLaneCanvases();
       requestAnimationFrame(sizeLaneCanvases);
@@ -4508,6 +4605,7 @@
     },
     exit() {
       active = false;
+      document.body.classList.remove("kp-active");
       applyMini();
       cancelAnimationFrame(laneRaf);
       sets.forEach(st => stopScoreSet(st));
@@ -4529,6 +4627,6 @@
       sizeLongTails, drawScore, scoreGeom, scoreHitTest, SCORE_ROW_H, highlightStep, renderScoreView, playAllScores, stopAllScores, setEditing, editorLines, cycleCell, editorSetCell, editorInsertLine, editorDeleteLine,
       animateScores, playbackFracStep, scoreLinePos, scoreDispStep, noteFrameTime, getPlayback: () => playback,
       midiOut, midiSyncSet, midiPanic, midiSchedule, midiQuantizeGridMs, midiMinNoteMs, midiCancelQuantize, connectMidiOut, refreshMidiDevices, midiChannelOf,
-      getSets: () => sets, resetSettingsToDefaults, buildLayout, getSharedCanvas: () => sharedCanvas, getLaneRects: () => laneRects, sizeLaneCanvases, drawLaneFrame, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
+      getSets: () => sets, bindPad, unlockAudio, resetSettingsToDefaults, buildLayout, getSharedCanvas: () => sharedCanvas, getLaneRects: () => laneRects, sizeLaneCanvases, drawLaneFrame, getNumSets: () => numSets, setNumSets, MAX_SETS, MAX_BPM, defaultMap, parseMidi, convertMidi, convertMidiFull, autoStepBeats, guessMidiTracks, midiTrackInfo },
   };
 })();
