@@ -4379,7 +4379,7 @@
       ".kp-section-title { border-bottom:1px solid rgba(128,128,128,.40); padding-bottom:5px; letter-spacing:.02em; }",
       ".kp-sub-title { opacity:1 !important; border-left:3px solid rgba(47,191,113,.80); padding-left:6px; }",
       ".kp-section { background:rgba(128,128,128,.07); }",
-      "@media (max-width: 900px) { .kp-layout { flex-direction:column; } .kp-sidebar { flex:none; width:100%; position:static; max-height:none; overflow:visible; } .kp-main { width:100%; } }",
+      "@media (max-width: 900px) { .kp-layout { flex-direction:column; } .kp-sidebar { flex:none; width:100%; position:static; max-height:none; overflow:visible; } .kp-main { order:-1; width:100%; } }",
       // mini: サイドバーは上部バー化し、譜面ストアだけ残す（従来の表示ルール維持）
       "body.kp-mini .kp-layout { flex-direction:column !important; height:100% !important; min-height:0 !important; gap:8px !important; }",
       "body.kp-mini .kp-sidebar { flex:none !important; width:100% !important; position:static !important; max-height:none !important; overflow:visible !important; }",
@@ -4418,6 +4418,14 @@
       ".kp-lpad, .kp-pk { touch-action:none !important; user-select:none !important; -webkit-user-select:none !important; -webkit-touch-callout:none !important; -webkit-tap-highlight-color:transparent; }",
       "#keyano-panel { touch-action:manipulation; -webkit-tap-highlight-color:transparent; }",
       "body.kp-active { overscroll-behavior:contain; }",
+      // style.css の #keyano-panel { overflow-y:hidden !important } が通常モードでも
+      // パネルスクロールを殺し、スマホで設定以外が見えなくなっていた。
+      // 通常モード（mini/midiout以外）はパネル自体を縦スクロールさせる。
+      // mini/midiout は従来通り画面固定（kp-mini側の overflow:hidden が効く）。
+      "body.kp-active:not(.kp-mini) #keyano-panel { overflow-y:auto !important; overflow-x:hidden !important; -webkit-overflow-scrolling:touch; touch-action:pan-y; overscroll-behavior:contain; }",
+      // 譜面内スクロールは指でできるように。touch-action:none はパッドとロールだけ
+      ".kp-view { touch-action:pan-y; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; }",
+      ".kp-lane-cv, .kp-lane-kb { touch-action:none; }",
       // タッチ端末: 押しやすい大きさ。入力欄16pxでiOSのフォーカス時自動ズームを防ぐ
       "@media (pointer: coarse) {",
       "  #keyano-panel button:not(.kp-pk):not(.kp-lpad) { min-height:44px; padding:8px 14px; }",
