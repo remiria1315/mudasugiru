@@ -622,9 +622,22 @@
     }
   }
   const D2R = Math.PI / 180;
+  /* Bedrock geo の rotation [x,y,z]（度、x→y→z順）を geo 空間の行列へ。
+     geo 空間は左手系（正面=north=-z、左腕=+x）で、描画時は base で
+     z反転して右手系の表示空間へ移す。Blockbench/Bedrock の回転は
+     表示空間では (+x, -y, -z) の ZYX オイラーになる
+     （Blockbench が読み込み時に x/y 回転の符号を反転するのと等価）。
+     そのため geo 空間では (-x, +y, -z) で組む必要がある。
+     素直に (+x,+y,+z) で組むと表示時に X/Z 回転だけ反転して見える
+     （腕が内側に閉じる、前髪が頭側へ倒れる、等）。 */
   function eulerMat(rot) {
     if (!rot) return M.ident();
-    return M.mul(M.rotZ(rot[2] * D2R), M.mul(M.rotY(rot[1] * D2R), M.rotX(rot[0] * D2R)));
+    return M.mul(M.rotZ(-rot[2] * D2R), M.mul(M.rotY(rot[1] * D2R), M.rotX(-rot[0] * D2R)));
+  }
+  // cube回転の pivot。geo仕様では未指定時は cube 中心（bone pivotではない）
+  function cubePivot(cube) {
+    if (Array.isArray(cube.pivot)) return cube.pivot;
+    return [0, 1, 2].map(i => cube.origin[i] + cube.size[i] / 2);
   }
   function pivotMat(pivot, rot) {
     if (!rot) return M.ident();
@@ -725,6 +738,15 @@
       if (u === 'advanced' || u === 'simple') S.uiMode = u;
       const b = JSON.parse(localStorage.getItem(BONE_EDITS_KEY) || '{}');
       if (b && typeof b === 'object') S.boneEdits = b;
+      // geo回転の符号規約修正（eulerMat）に合わせ、旧規約で保存された
+      // ボーン編集回転の X/Z 符号を反転して見た目を維持する（一度だけ）
+      if (localStorage.getItem('pfpBoneEditRotVer') !== '2') {
+        for (const edits of Object.values(S.boneEdits))
+          for (const e of Object.values(edits || {}))
+            if (e && Array.isArray(e.r)) { e.r[0] = -e.r[0]; e.r[2] = -e.r[2]; }
+        localStorage.setItem('pfpBoneEditRotVer', '2');
+        persistBoneEdits();
+      }
       const ep = JSON.parse(localStorage.getItem(EDITOR_PREFS_KEY) || 'null');
       if (ep) {
         if (['move', 'rotate', 'scale'].includes(ep.tool)) S.editorTool = ep.tool;
@@ -841,7 +863,7 @@
   }
   function cubeWorldMatrix(bone, cube, world) {
     return M.mul(world[bone.name],
-      cube.rotation ? pivotMat(cube.pivot || bone.pivot || [0, 0, 0], cube.rotation) : M.ident());
+      cube.rotation ? pivotMat(cubePivot(cube), cube.rotation) : M.ident());
   }
   function cubeCorners(cube) {
     const inf = cube.inflate || 0;
@@ -952,7 +974,9 @@
   function gizmoDragDelta(tool, axis, dx, dy, dir, pixelsPerUnit) {
     const along = dx * dir[0] + dy * dir[1];
     const perp = -dx * dir[1] + dy * dir[0];
-    if (tool === 'rotate') return { field: 'r', axis, delta: perp * 0.5 };
+    // geo回転の符号規約（eulerMat）で X/Z は表示回転と逆向きなので、
+    // ドラッグ方向へリングが付いてくるようデルタ符号を反転する
+    if (tool === 'rotate') return { field: 'r', axis, delta: perp * 0.5 * (axis === 1 ? 1 : -1) };
     if (tool === 'scale') return { field: 's', axis, delta: along * 0.01 };
     const units = along / Math.max(0.001, pixelsPerUnit || 1);
     const vector = [0, 0, 0]; vector[axis] = units;
@@ -1110,7 +1134,7 @@
     for (const item of geoBuffers) {
       if (hidden.has(item.bone.name)) continue; // 上級モードの非表示（子孫含む）
       const model = M.mul(base, M.mul(world[item.bone.name],
-        item.cube.rotation ? pivotMat(item.cube.pivot || item.bone.pivot, item.cube.rotation) : M.ident()));
+        item.cube.rotation ? pivotMat(cubePivot(item.cube), item.cube.rotation) : M.ident()));
       const bind = (buf, attr, size) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf);
         const loc = gl.getAttribLocation(glProg, attr);
         gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0); };
@@ -2349,6 +2373,6 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, loadDefaultSkin, DEFAULT_SKIN_DATA_URL, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry, GAMEBOY_PALETTE, gameboyQuantize, drawFrame, compositePost, modelKey,
       computeBoneWorldMatrices, selectedBoneGeometry, projectEditorPoint,
       editorGizmo, editorGizmoHit, gizmoDragDelta, applyEditorGizmoDrag,
-      pickBoneAt, selectedRootBoneNames, setEditorView: (v) => { editorView = v; }, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, applyBoneWorldDelta, setBoneVisible, resetBones, undoBoneEdits, redoBoneEdits, beginBoneHistory, endBoneHistory, historySizes: () => ({ undo: undoStack.length, redo: redoStack.length }), validateShaderCode, compileShaderProgram, SHADER_PRESETS, M },
+      pickBoneAt, selectedRootBoneNames, setEditorView: (v) => { editorView = v; }, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, applyBoneWorldDelta, setBoneVisible, resetBones, undoBoneEdits, redoBoneEdits, beginBoneHistory, endBoneHistory, historySizes: () => ({ undo: undoStack.length, redo: redoStack.length }), validateShaderCode, compileShaderProgram, SHADER_PRESETS, M, eulerMat, pivotMat, cubePivot, cubeWorldMatrix, transformPoint },
   };
 })();
