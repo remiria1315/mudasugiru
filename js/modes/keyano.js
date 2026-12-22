@@ -3510,6 +3510,75 @@
     if (green) cells[3] = ch;
     return cells.join("");
   }
+  // ピッチクラスの重み付き集合から一番合う和音形を選ぶ。
+  // 三和音と七の和音は常に対等に候補にし（七の音が無いのに七の和音を
+  // 選んだり、あるのに三和音で済ませたりしない）、構成音の不足・
+  // 余分な音・ルートの有無・ベースがルートかで採点する。
+  // 緑のみIII7（ドミナントセブンス）も候補。weightedPcs: Map(pc -> 重み)
+  function chooseChordShape(scale, rootPc, weightedPcs, bassPc) {
+    const len = scale.length;
+    const degreePc = idx => {
+      const j = idx - 1;
+      const semis = scale[((j % len) + len) % len] + 12 * Math.floor(j / len);
+      return ((semis % 12) + 12 + rootPc) % 12;
+    };
+    let best = null;
+    const consider = (bitsValue, green, chordPcs, root) => {
+      const uniq = [...new Set(chordPcs)];
+      let matchedW = 0, unmatchedW = 0, matched = 0;
+      weightedPcs.forEach((w, pc) => {
+        if (uniq.includes(pc)) { matchedW += w; matched++; }
+        else unmatchedW += w;
+      });
+      if (!matched) return;
+      const missing = uniq.filter(pc => !weightedPcs.has(pc)).length;
+      // 短い残響・経過音程度の弱い音は構成音として数えすぎない
+      // （前のコードの残りで七の和音に化けるのを防ぐ）
+      const weak = uniq.filter(pc => {
+        const w = weightedPcs.get(pc);
+        return w != null && w < 0.5;
+      }).length;
+      const score = matchedW * 3 - unmatchedW * 2 - missing * 0.6 - weak * 0.9
+        - (green ? 0.4 : 0)
+        + (weightedPcs.has(root) ? 0.8 : 0)
+        + (bassPc === root ? 0.8 : 0);
+      if (!best || score > best.score) {
+        best = { bitsValue, green, score, matched,
+          unmatched: weightedPcs.size - matched, chordPcs: uniq, root };
+      }
+    };
+    for (let idx = 1; idx <= Math.min(len, 7); idx++) {
+      const triad = [idx, idx + 2, idx + 4].map(degreePc);
+      consider(idx, false, triad, degreePc(idx));
+      consider(idx, true, triad.concat(degreePc(idx + 6)), degreePc(idx));
+    }
+    if (len >= 3) {
+      const root = degreePc(3);
+      consider(0, true, [0, 4, 7, 10].map(v => (root + v) % 12), root);
+    }
+    return best;
+  }
+  // ステップ区間 [stepStart, stepEnd) に重なる音から重み付きピッチクラスを作る。
+  // そのステップで始まる音（少し遅れた音・アルペジオ・後から足す七の音も含む）を
+  // 重く、前ステップから残って短く切れる音（前のコードの残響）を軽くする。
+  function weightedPcsAt(notes, step, stepTicks) {
+    const stepStart = step * stepTicks, stepEnd = stepStart + stepTicks;
+    const weighted = new Map();
+    let bassPc = null, bassPitch = Infinity, onsetCount = 0;
+    notes.forEach(n => {
+      const isOnset = Math.round(n.start / stepTicks) === step;
+      if (isOnset) onsetCount++;
+      const overlap = Math.min(n.end, stepEnd) - Math.max(n.start, stepStart);
+      if (overlap <= 0 && !isOnset) return;
+      const w = Math.max(0.15, Math.min(1, overlap / stepTicks)) + (isOnset ? 0.75 : 0);
+      const pc = ((n.pitch % 12) + 12) % 12;
+      if (w > (weighted.get(pc) || 0)) weighted.set(pc, w);
+      if ((isOnset || overlap > 0) && n.pitch < bassPitch) {
+        bassPitch = n.pitch; bassPc = pc;
+      }
+    });
+    return { weighted, bassPc, onsetCount };
+  }
   function withPhrases(rows) {
     const out = [];
     rows.forEach((r, i) => {
@@ -3535,7 +3604,6 @@
       const j = idx - 1;
       return scale[((j % len) + len) % len] + 12 * Math.floor(j / len);
     };
-    const degreePc = idx => ((degreeSemis(idx) % 12) + 12 + rootPc) % 12;
 
     // --- メロディ: ステップごとに最高音1つ ---
     const melodyRows = new Array(totalSteps).fill("____");
@@ -3559,52 +3627,48 @@
       else melodyRows[step] = shapeRow(bestIdx - len, true, dur);
     });
 
-    // --- コード: ステップ開始時点で鳴っているピッチクラスから度数を判定 ---
+    // --- コード: ステップ区間に重なる音（重み付き）から度数を判定 ---
+    // 開始ちょうどの瞬間だけ見ると、少し遅れた音・アルペジオ・後から
+    // 足される七の音を取りこぼすので、区間全体で見る。
     const chordRows = new Array(totalSteps).fill("____");
-    const activePcsAt = step => {
-      const t = step * stepTicks;
-      const pcs = new Set();
-      chordNotes.forEach(n => { if (n.start <= t && t < n.end) pcs.add(n.pitch % 12); });
-      return pcs;
-    };
-    const startsAt = step => chordNotes.some(n => Math.round(n.start / stepTicks) === step);
-    let prevKey = "";
+    let prevShape = null; // {bitsValue, green, step, endStep}
     for (let step = 0; step < totalSteps; step++) {
-      const pcs = activePcsAt(step);
-      const key = [...pcs].sort((a, b) => a - b).join(",");
-      const isNew = startsAt(step) && key !== prevKey;
-      prevKey = key;
-      if (!pcs.size || !isNew) continue;
-      // 持続ステップ数（同じピッチクラス集合が続く間）
-      let run = 1;
-      while (step + run < totalSteps && run < 9) {
-        const next = [...activePcsAt(step + run)].sort((a, b) => a - b).join(",");
-        if (next !== key) break;
-        run++;
+      const { weighted, bassPc, onsetCount } = weightedPcsAt(chordNotes, step, stepTicks);
+      if (!weighted.size || !onsetCount) continue;
+      const best = chooseChordShape(scale, rootPc, weighted, bassPc);
+      if (!best) continue;
+      // 持続: このステップで始まった音が終わるまで（次のコード開始で打ち切り）
+      let endStep = step + 1;
+      chordNotes.forEach(n => {
+        if (Math.round(n.start / stepTicks) === step) {
+          endStep = Math.max(endStep, Math.ceil(n.end / stepTicks));
+        }
+      });
+      for (let s2 = step + 1; s2 < Math.min(endStep, totalSteps); s2++) {
+        if (chordNotes.some(n => Math.round(n.start / stepTicks) === s2)) {
+          // 次の開始が同じ形の続き（アルペジオ等）なら打ち切らない
+          const nx = weightedPcsAt(chordNotes, s2, stepTicks);
+          const nb = chooseChordShape(scale, rootPc, nx.weighted, nx.bassPc);
+          if (!nb || nb.bitsValue !== best.bitsValue || nb.green !== best.green) {
+            endStep = s2; break;
+          }
+        }
       }
-      // 候補: スケール度数の三和音/七の和音 + 緑のみIII7（ドミナントセブンス）
-      let best = null;
-      const consider = (bitsValue, green, chordPcs, root) => {
-        let matched = 0, unmatched = 0;
-        pcs.forEach(pc => { if (chordPcs.includes(pc)) matched++; else unmatched++; });
-        const rootBonus = pcs.has(root) ? 2 : 0;
-        const score = matched * 3 - unmatched * 2 + rootBonus - (green ? 0.5 : 0);
-        if (!best || score > best.score) best = { bitsValue, green, score, unmatched };
-      };
-      for (let idx = 1; idx <= len; idx++) {
-        const triad = [idx, idx + 2, idx + 4].map(degreePc);
-        const seventh = triad.concat(degreePc(idx + 6));
-        if (pcs.has(degreePc(idx + 6)) && pcs.size > 2) consider(idx, true, seventh, degreePc(idx));
-        else consider(idx, false, triad, degreePc(idx));
+      const dur = Math.max(1, Math.min(9, endStep - step));
+      const sameAsPrev = prevShape && prevShape.bitsValue === best.bitsValue
+        && prevShape.green === best.green;
+      if (sameAsPrev && step < prevShape.endStep) {
+        // 同じ形が鳴っている最中の追加音（アルペジオの続き等）は
+        // 再トリガーせず、前の行の長さを伸ばす
+        const newEnd = Math.max(prevShape.endStep, step + dur);
+        chordRows[prevShape.step] = shapeRow(best.bitsValue, best.green,
+          Math.max(1, Math.min(9, newEnd - prevShape.step)));
+        prevShape.endStep = newEnd;
+        continue;
       }
-      if (len >= 3) {
-        const root = degreePc(3);
-        consider(0, true, [0, 4, 7, 10].map(v => (root + v) % 12), root);
-      }
-      if (best) {
-        snapped += best.unmatched;
-        chordRows[step] = shapeRow(best.bitsValue, best.green, run);
-      }
+      snapped += best.unmatched;
+      chordRows[step] = shapeRow(best.bitsValue, best.green, dur);
+      prevShape = { bitsValue: best.bitsValue, green: best.green, step, endStep: step + dur };
     }
 
     const bpm = Math.min(MAX_BPM, Math.max(30, Math.round(midi.bpm / stepBeats)));
@@ -3828,33 +3892,27 @@
       if (!addVoiceSet()) break;
     }
 
-    // --- コード: 残りのピッチクラスを一番拾える和音形 ---
-    const degreePc = idx => ((degreeSemis(idx) % 12) + 12 + rootPc) % 12;
+    // --- コード: そのステップの文脈全体から和音形を決める ---
+    // 他ボイスが拾った残りの音だけで決めると、残り1音のときに
+    // その音を含む一番若い度数（だいたいI）に寄ってしまう。
+    // コードトラックの音全体（無ければ全トラック）で判定し、
+    // 残りの音を少なくとも1つ拾える形だけ置く。
     const chordDef = newDef("コード", true, transpose, 0);
     stepsAsc.forEach(step => {
       const rest = byStep.get(step).filter(n => !isCovered(n));
       if (!rest.length || chordDef.rows[step] !== "____") return;
-      const restPcs = new Set(rest.map(n => n.pitch % 12));
-      let best = null;
-      const consider = (bits, green) => {
-        const semis = semisFor({ scale: scaleName, transpose, chord: true }, bits, green);
-        const pcs = semis.map(v => ((v % 12) + 12) % 12);
-        const matched = [...restPcs].filter(pc => pcs.includes(pc)).length;
-        if (!matched) return;
-        const score = matched * 3 - (green ? 0.5 : 0);
-        if (!best || score > best.score) best = { bits, green, semis, score, matched };
-      };
-      for (let idx = 1; idx <= len; idx++) {
-        consider(idx, false);
-        if (restPcs.has(degreePc(idx + 6))) consider(idx, true);
-      }
-      if (len >= 3) consider(0, true);
-      if (!best) return;
+      const restPcs = new Set(rest.map(n => ((n.pitch % 12) + 12) % 12));
+      let ctx = weightedPcsAt(chordNotes, step, stepTicks);
+      if (ctx.weighted.size < 2) ctx = weightedPcsAt(pool, step, stepTicks);
+      const best = chooseChordShape(scale, rootPc, ctx.weighted, ctx.bassPc);
+      if (!best || !best.chordPcs.some(pc => restPcs.has(pc))) return;
+      const semis = semisFor({ scale: scaleName, transpose, chord: true },
+        best.bitsValue, best.green);
       const dur = Math.max(...rest.map(durStepsOf));
-      const row = shapeRow(best.bits, best.green, Math.min(9, dur));
+      const row = shapeRow(best.bitsValue, best.green, Math.min(9, dur));
       chordDef.rows[step] = row;
       chordDef.placed.push({ step, durSteps: dur, row });
-      addSounded(step, best.semis);
+      addSounded(step, semis);
     });
     while (uncovered().length && defs.length < MAX_SETS) {
       if (!addVoiceSet()) break;
