@@ -79,8 +79,8 @@
     bg1: '#3b82f6', bg2: '#8b5cf6',
     crop: 'upper',         // full | upper | face
     scale: 1, offX: 0, offY: 0,
-    yaw: -0.5, pitch: 0.18, dist: 46, fov: 42,
-    poseHead: 0, poseBody: 0, poseArmR: -0.15, poseArmL: 0.15, poseLeg: 0,
+    yaw: 0, pitch: 0, dist: 46, fov: 42, // カメラは正面まっすぐ
+    poseHead: 0, poseBody: 0, poseArmR: 0, poseArmL: 0, poseLeg: 0, // 初期ポーズはニュートラル（謎ポーズ禁止）
     glow: 0.55, chroma: 0.35, vignette: 0.45, rim: 0.7,
     spin: false, particles: true, // 自動回転は既定OFF（勝手に回るな）
     greenBack: false, greenBackColor: '#00ff00', // GBモード: グリーンバック（背景を単色へ置換）
@@ -1932,7 +1932,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     editorToolsEl.appendChild(redoBtnEl);
     syncHistoryButtons();
     mkEditorBtn('カメラリセット', () => {
-      S.yaw = -0.5; S.pitch = 0.18; S.dist = 46; S.scale = 1; S.offX = 0; S.offY = 0;
+      S.yaw = 0; S.pitch = 0; S.dist = 46; S.scale = 1; S.offX = 0; S.offY = 0;
       syncers.forEach(f => f()); syncEditorChrome(); requestRender();
     });
     document.addEventListener('keydown', (e) => {
