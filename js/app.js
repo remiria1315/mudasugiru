@@ -2202,7 +2202,7 @@ let SIM_W = 500;
         const t0 = performance.now();
         if (simMode === 'muda') {
           mudaFrame(now);
-        } else if (simMode === 'keyano') {
+        } else if (simMode === 'keyano' || simMode === 'pfp') {
           // ピアノモードでは砂物理・描画を回さない（隠れたcanvasへの描画が
           // フレームを食い、譜面再生の音途切れ・FPS低下の原因になる）。
           // FPS表示だけこのループで更新し、描画はkeyano側のrAFが担当。

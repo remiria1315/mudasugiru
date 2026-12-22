@@ -38,6 +38,15 @@ window.MODES = {
     buttonId: 'mode-hourglass',
     activeClass: 'px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500/25 text-amber-200 border border-amber-500/50 transition cursor-pointer',
   },
+  pfp: {
+    id: 'pfp',
+    hash: 'pfp',
+    label: 'PFPメーカー',
+    html: 'modes/pfp.html',
+    module: 'js/modes/pfp.js',
+    buttonId: 'mode-pfp',
+    activeClass: 'px-3 py-1.5 rounded-full text-xs font-semibold bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/60 transition cursor-pointer',
+  },
   keyano: {
     id: 'keyano',
     hash: 'piano',
