@@ -1293,12 +1293,13 @@
     const size = canvasOverlay.width;
     const ctx = canvasOverlay.getContext('2d');
     ctx.clearRect(0, 0, size, size);
-    // カメラ移動ツール（Space単体トグル）の状態バッジ。書き出しには入らない
+    // カメラ移動の状態バッジ。書き出しには入らない
     const drawPanBadge = () => {
-      if (!panTool || S.mode !== '3d') return;
+      if ((!panTool && !spaceHeld) || S.mode !== '3d') return;
       ctx.save();
       ctx.font = 'bold 13px sans-serif';
-      const label = '✋ カメラ移動ツール（Space / Escで解除）';
+      const label = spaceHeld ? '✋ カメラ移動中（Spaceを離すと終了）'
+        : '✋ カメラ移動ツール（Escで解除）';
       const w = ctx.measureText(label).width + 20;
       ctx.fillStyle = 'rgba(2,132,199,.88)';
       if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(10, 10, w, 28, 14); ctx.fill(); }
@@ -1707,7 +1708,8 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
   let editorStatusSlotEl = null, editorSettingsSlotEl = null, editorStatusInfoEl = null;
   let outlinerPanelEl = null, propertiesPanelEl = null, editorToolBtns = {}, editorGridBtn = null;
   let camViewBtns = {}, shotCamSyncers = [], panToolBtn = null;
-  let panTool = false; // Space単体でトグルするカメラ移動ツール
+  let panTool = false; // ボタンでトグルするカメラ移動ツール（ドラッグ用）
+  let spaceHeld = false; // Space押下中はクリックなし・マウス移動だけでパン
   let simpleWrapEl = null, simpleLeftEl = null, settingsColumnEl = null;
   let uiRowEl = null, modeRowEl = null, stageEl = null;
   let boneListEl = null, boneSelInfoEl = null, boneVisCb = null, boneEditorRows = [], lastBoneIdx = -1;
@@ -2065,7 +2067,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       </div>
       <div class="pfp-editor-status">
         <span class="pfp-editor-status-slot"></span>
-        <span>ドラッグ: カメラ回転 / Space単体: カメラ移動ツール切替（Esc解除）・Space+ドラッグ/ホイールクリック/Shift+ドラッグ: カメラ移動 / ギズモ: 軸ドラッグ / クリック: ボーン選択（Shift+クリック: 追加） / G・R・S: ツール切替 / Ctrl+Z・Y: Undo・Redo</span>
+        <span>ドラッグ: カメラ回転 / Space押下中はマウス移動だけ（クリック不要）/ホイールクリック/Shift+ドラッグ: カメラ移動 / ギズモ: 軸ドラッグ / クリック: ボーン選択（Shift+クリック: 追加） / G・R・S: ツール切替 / Ctrl+Z・Y: Undo・Redo</span>
         <span class="pfp-editor-status-info"></span>
       </div>
       <div class="pfp-editor-settings">
@@ -2089,7 +2091,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       });
       camViewBtns[view] = b; editorToolsEl.appendChild(b);
     });
-    panToolBtn = el(`<button type="button" class="${btnCls} pfp-btn pfp-tool-btn" aria-pressed="false" title="Space単体でも切替。ドラッグでカメラ移動、Escで解除">✋ カメラ移動</button>`);
+    panToolBtn = el(`<button type="button" class="${btnCls} pfp-btn pfp-tool-btn" aria-pressed="false" title="ドラッグでカメラ移動、Escで解除。Space押下中はクリックなしでマウス移動だけでも移動">✋ カメラ移動</button>`);
     panToolBtn.addEventListener('click', () => setPanTool(!panTool));
     editorToolsEl.appendChild(panToolBtn);
     editorToolBtns = {};
@@ -2123,7 +2125,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       syncers.forEach(f => f()); shotCamSyncers.forEach(f => f());
       syncEditorChrome(); requestRender();
     });
-    let spaceHeld = false, spaceDownAt = 0, spaceDragged = false;
+    let spaceLast = null, spacePanned = false;
     document.addEventListener('keydown', (e) => {
       if (!active) return;
       const t0 = e.target;
@@ -2132,13 +2134,14 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
         (t0.tagName === 'INPUT' && !['range', 'checkbox', 'button'].includes(t0.type)));
       if (e.key === 'Escape' && panTool && !typing0) { setPanTool(false); return; }
       if ((e.code === 'Space' || e.key === ' ') && !typing0 && S.mode === '3d') {
-        // Space単体（タップ）でカメラ移動ツールをトグル、Space+ドラッグでも移動。
+        // Space単体: 押してる間、クリックなしでマウス移動だけでカメラ移動。
         // ページスクロール/ボタン起動を止める
         if (!e.repeat && !spaceHeld) {
-          spaceHeld = true; spaceDownAt = performance.now(); spaceDragged = false;
+          spaceHeld = true; spaceLast = null; spacePanned = false;
+          requestRender(); // バッジ表示
         }
         e.preventDefault();
-        if (stageEl) stageEl.style.cursor = 'grab';
+        if (stageEl) stageEl.style.cursor = 'grabbing';
         return;
       }
       if (S.uiMode !== 'advanced') return;
@@ -2161,16 +2164,20 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
 
     document.addEventListener('keyup', (e) => {
       if (e.code === 'Space' || e.key === ' ') {
-        const wasHeld = spaceHeld;
-        spaceHeld = false;
-        // ドラッグせず短く押して離した＝Space単体。カメラ移動ツールをトグルする
-        if (wasHeld && active && S.mode === '3d' && !spaceDragged &&
-            performance.now() - spaceDownAt < 500) setPanTool(!panTool);
-        else if (stageEl && !drag) stageEl.style.cursor = panTool ? 'grab'
+        if (spaceHeld) e.preventDefault();
+        spaceHeld = false; spaceLast = null;
+        if (spacePanned) { // 移動結果を保存
+          spacePanned = false;
+          persistEditorPrefs(); shotCamSyncers.forEach(f => f());
+        }
+        if (stageEl && !drag) stageEl.style.cursor = panTool ? 'grab'
           : S.uiMode === 'advanced' ? 'default' : 'grab';
+        requestRender();
       }
     });
-    window.addEventListener('blur', () => { spaceHeld = false; spaceDragged = false; });
+    window.addEventListener('blur', () => {
+      spaceHeld = false; spaceLast = null; spacePanned = false;
+    });
 
     // ドラッグ: 簡易は従来通り（3D回転/2D位置）。上級はギズモ軸ドラッグを優先し、
     // それ以外はカメラ回転、動かさず離したらクリックとしてボーン選択する。
@@ -2199,7 +2206,22 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     stage.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
     stage.addEventListener('pointermove', (e) => {
       if (!drag) {
-        if ((spaceHeld || panTool) && S.mode === '3d') { stage.style.cursor = 'grab'; return; }
+        if (spaceHeld && S.mode === '3d' && e.pointerType !== 'touch') {
+          // Space単体: ボタンなし（buttons=0）のマウス移動だけでパン
+          stage.style.cursor = 'grabbing';
+          if (spaceLast) {
+            const dx = e.clientX - spaceLast.x, dy = e.clientY - spaceLast.y;
+            if (dx || dy) {
+              const rc = resolveRenderCam(false);
+              panCamera(rc.cam, dx, dy, stage.getBoundingClientRect().height, rc.dist);
+              spacePanned = true;
+              syncEditorChrome(); requestRender();
+            }
+          }
+          spaceLast = { x: e.clientX, y: e.clientY };
+          return;
+        }
+        if (panTool && S.mode === '3d') { stage.style.cursor = 'grab'; return; }
         if (S.uiMode === 'advanced' && S.mode === '3d' && S.camView === 'editor') {
           const pt = stagePoint(e);
           stage.style.cursor = editorGizmoHit(pt.x, pt.y, 512,
@@ -2209,7 +2231,6 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       }
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.moved += Math.abs(dx) + Math.abs(dy);
-      if (spaceHeld && drag.moved >= 5) spaceDragged = true; // Space+ドラッグ（タップ扱いにしない）
       drag.x = e.clientX; drag.y = e.clientY;
       if (drag.gizmoHit) {
         // 画面pxを512座標へ換算してギズモへ。カメラは回さない。
@@ -2266,6 +2287,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     };
     stage.addEventListener('pointerup', (e) => endDrag(e, false));
     stage.addEventListener('pointercancel', (e) => endDrag(e, true));
+    stage.addEventListener('pointerleave', () => { spaceLast = null; });
     stage.addEventListener('wheel', (e) => {
       e.preventDefault();
       if (S.uiMode === 'advanced' && S.mode === '3d') {
@@ -2415,7 +2437,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     spinCb.addEventListener('change', () => { S.spin = spinCb.checked; requestRender(); });
     partCb.addEventListener('change', () => { S.particles = partCb.checked; requestRender(); });
     sec3d.appendChild(togRow);
-    sec3d.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">プレビューをドラッグで撮影カメラ回転、Space単体でカメラ移動ツール切替（Esc解除）、Space+ドラッグ・ホイールクリック・Shift+ドラッグでも撮影カメラ移動、ホイールでズーム。書き出しは撮影カメラで撮ります。</div>`));
+    sec3d.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">プレビューをドラッグで撮影カメラ回転、Space押下中はクリックなしでマウス移動だけで撮影カメラ移動、ホイールクリック・Shift+ドラッグでも移動、ホイールでズーム。書き出しは撮影カメラで撮ります。</div>`));
     right.appendChild(sec3d);
 
     // 上級モード: 左アウトライナー / 右プロパティ（+カスタムシェーダー）
@@ -2423,7 +2445,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     buildAdvancedUI(outlinerPanelEl, propertiesPanelEl);
     // 撮影カメラ（書き出し用。編集カメラとは独立）
     const shotSec = section('撮影カメラ');
-    shotSec.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">PNG書き出しはこのカメラで撮ります。ツールバーの「撮影カメラ」でプレビュー切替（構図ガイド付き）。撮影カメラ表示中もドラッグ回転 / Space単体でカメラ移動ツール切替（Esc解除）・Space+ドラッグ/ホイールクリック/Shift+ドラッグ移動 / ホイールで距離変更できます。</div>`));
+    shotSec.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">PNG書き出しはこのカメラで撮ります。ツールバーの「撮影カメラ」でプレビュー切替（構図ガイド付き）。撮影カメラ表示中もドラッグ回転 / Space押下中はクリックなしでマウス移動だけ/ホイールクリック/Shift+ドラッグ移動 / ホイールで距離変更できます。</div>`));
     const D2Rdeg = Math.PI / 180;
     const addShotSlider = (...args) => {
       const r = slider(...args); shotSec.appendChild(r); shotCamSyncers.push(r._sync); return r;
@@ -2634,7 +2656,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     },
     exit() {
       active = false;
-      panTool = false;
+      panTool = false; spaceHeld = false;
       const p = $('pfp-panel'); if (p) p.classList.add('hidden');
       const cw = $('canvas-wrap'); if (cw) cw.style.display = '';
     },
@@ -2644,7 +2666,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       editorGizmo, editorGizmoHit, gizmoDragDelta, applyEditorGizmoDrag,
       pickBoneAt, selectedRootBoneNames, setEditorView: (v) => { editorView = v; }, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, applyBoneWorldDelta, setBoneVisible, resetBones, undoBoneEdits, redoBoneEdits, beginBoneHistory, endBoneHistory, historySizes: () => ({ undo: undoStack.length, redo: redoStack.length }), validateShaderCode, compileShaderProgram, SHADER_PRESETS, M, eulerMat, pivotMat, cubePivot, cubeWorldMatrix, transformPoint,
       defaultCam, sanitizeCam, activeCam, resolveRenderCam, cameraBasis, panCamera,
-      CAM_PITCH_MAX, clampCamPitch, wrapCamYaw, setPanTool, getPanTool: () => panTool,
+      CAM_PITCH_MAX, clampCamPitch, wrapCamYaw, setPanTool, getPanTool: () => panTool, getSpaceHeld: () => spaceHeld,
       editorCamPivot: () => editorView ? editorView.pivotModel : null },
   };
 })();
