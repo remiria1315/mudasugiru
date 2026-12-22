@@ -90,6 +90,8 @@
     uiMode: 'simple',      // simple 簡易（今の奴）/ advanced 上級（ボーン編集+カスタムシェーダー）
     boneEdits: {},         // {modelKey: {boneName: {t:[x,y,z], r:[deg], s:[x,y,z], visible}}}
     selectedBones: [],     // 上級モードの選択中ボーン名
+    editorTool: 'move',    // move 移動 / rotate 回転 / scale 拡縮（Blockbench風ギズモ）
+    editorGrid: true,      // 上級モードの床グリッド表示
     shaderPreset: 'none', shaderCode: '', shaderOn: false, shaderError: '',
   };
   let active = false, built = false, raf = 0;
@@ -427,6 +429,34 @@
     },
   };
 
+  function transformPoint4(m, p) {
+    const [x, y, z] = p;
+    return [
+      m[0] * x + m[4] * y + m[8] * z + m[12],
+      m[1] * x + m[5] * y + m[9] * z + m[13],
+      m[2] * x + m[6] * y + m[10] * z + m[14],
+      m[3] * x + m[7] * y + m[11] * z + m[15],
+    ];
+  }
+  function transformPoint(m, p) {
+    const q = transformPoint4(m, p);
+    return q[3] ? [q[0] / q[3], q[1] / q[3], q[2] / q[3]] : [q[0], q[1], q[2]];
+  }
+  // 4x4の線形部分（回転・拡縮）だけの逆変換。ギズモのワールド移動量を
+  // 親ボーン空間へ戻すのに使う。
+  function inverseLinearVector(m, v) {
+    const a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9],
+      g = m[2], h = m[6], i = m[10];
+    const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+    const det = a * A + b * B + c * C;
+    if (!det || !Number.isFinite(det)) return v.slice();
+    return [
+      (A * v[0] + (-(b * i - c * h)) * v[1] + (b * f - c * e) * v[2]) / det,
+      (B * v[0] + (a * i - c * g) * v[1] + (-(a * f - c * d)) * v[2]) / det,
+      (C * v[0] + (-(a * h - b * g)) * v[1] + (a * e - b * d) * v[2]) / det,
+    ];
+  }
+
   // 箱ジオメトリ: 位置/UV/法線
   function boxGeometry(part) {
     const inf = part.inflate || 0;
@@ -607,6 +637,7 @@
      変換は pivot 基準: T(pivot+t) * R(geo回転+ポーズ+編集回転) * S * T(-pivot)
      編集はモデル別（アップロードgeoは名前別）に localStorage へ保存。 */
   const BONE_EDITS_KEY = 'pfpBoneEdits', UI_MODE_KEY = 'pfpUiMode', SHADER_KEY = 'pfpCustomShader';
+  const EDITOR_PREFS_KEY = 'pfpEditorPrefs';
   function modelKey() {
     return (S.model === 'upload' && S.uploadedGeo) ? 'upload:' + S.uploadedGeo.name : S.model;
   }
@@ -630,12 +661,23 @@
       if (u === 'advanced' || u === 'simple') S.uiMode = u;
       const b = JSON.parse(localStorage.getItem(BONE_EDITS_KEY) || '{}');
       if (b && typeof b === 'object') S.boneEdits = b;
+      const ep = JSON.parse(localStorage.getItem(EDITOR_PREFS_KEY) || 'null');
+      if (ep) {
+        if (['move', 'rotate', 'scale'].includes(ep.tool)) S.editorTool = ep.tool;
+        if (typeof ep.grid === 'boolean') S.editorGrid = ep.grid;
+      }
       const sh = JSON.parse(localStorage.getItem(SHADER_KEY) || 'null');
       if (sh) {
         S.shaderPreset = sh.preset || 'none';
         S.shaderCode = sh.code || '';
         S.shaderOn = !!sh.on && S.shaderPreset !== 'none' && !!S.shaderCode;
       }
+    } catch (e) {}
+  }
+  function persistEditorPrefs() {
+    try {
+      localStorage.setItem(EDITOR_PREFS_KEY, JSON.stringify(
+        { tool: S.editorTool, grid: S.editorGrid }));
     } catch (e) {}
   }
   function persistShader() {
@@ -695,6 +737,227 @@
     if (all) for (const n of names) delete all[n];
     persistBoneEdits();
   }
+
+  /* ---------- 上級モード: ビューポート幾何（グリッド/選択枠/ギズモ/ピック） ----------
+     描画・書き出しには含めない編集用オーバーレイ。座標は geo のモデル空間で持ち、
+     render3D が保存した editorView（vp + z反転base）で画面へ投影する。 */
+  let editorView = null;
+  function poseRotations() {
+    return {
+      head: [S.pitch * 0.3 / D2R, S.poseHead / D2R, 0],
+      body: [0, S.poseBody / D2R, 0],
+      rightArm: [S.poseArmR / D2R, 0, 0], leftArm: [S.poseArmL / D2R, 0, 0],
+      rightLeg: [S.poseLeg / D2R, 0, 0], leftLeg: [-S.poseLeg / D2R, 0, 0],
+    };
+  }
+  function computeBoneWorldMatrices(geo) {
+    geo = geo || currentGeo();
+    const pose = poseRotations(), world = {}, byName = {};
+    geo.bones.forEach(b => { byName[b.name] = b; });
+    const visit = (bone, seen) => {
+      if (world[bone.name]) return world[bone.name];
+      if (seen.has(bone.name)) return M.ident(); // 循環parentでも落とさない
+      seen.add(bone.name);
+      const parent = bone.parent && byName[bone.parent];
+      const pw = parent ? visit(parent, seen) : M.ident();
+      world[bone.name] = M.mul(pw, boneLocalMat(bone, pose[bone.name]));
+      return world[bone.name];
+    };
+    geo.bones.forEach(b => visit(b, new Set()));
+    return { geo, pose, world, byName, hidden: hiddenBoneNames(geo) };
+  }
+  function cubeWorldMatrix(bone, cube, world) {
+    return M.mul(world[bone.name],
+      cube.rotation ? pivotMat(cube.pivot || bone.pivot || [0, 0, 0], cube.rotation) : M.ident());
+  }
+  function cubeCorners(cube) {
+    const inf = cube.inflate || 0;
+    const [ox, oy, oz] = cube.origin, [sx, sy, sz] = cube.size;
+    const x0 = ox - inf, x1 = ox + sx + inf, y0 = oy - inf, y1 = oy + sy + inf,
+      z0 = oz - inf, z1 = oz + sz + inf;
+    return [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],
+            [x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+  }
+  const CUBE_EDGES = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],
+    [0,4],[1,5],[2,6],[3,7]];
+  const CUBE_FACES = [[0,1,2,3],[5,4,7,6],[4,0,3,7],[1,5,6,2],[3,2,6,7],[4,5,1,0]];
+  function selectedBoneGeometry() {
+    const ctx = computeBoneWorldMatrices();
+    const bones = [];
+    for (const name of S.selectedBones) {
+      const bone = ctx.byName[name];
+      if (!bone) continue;
+      const pivot = transformPoint(ctx.world[name], bone.pivot || [0, 0, 0]);
+      const cubes = (bone.cubes || []).map(cube => {
+        const m = cubeWorldMatrix(bone, cube, ctx.world);
+        return cubeCorners(cube).map(pt => transformPoint(m, pt));
+      });
+      bones.push({ name, bone, pivot, cubes, hidden: ctx.hidden.has(name) });
+    }
+    if (!bones.length) return { ...ctx, bones, center: null };
+    const center = [0, 1, 2].map(i =>
+      bones.reduce((sum, b) => sum + b.pivot[i], 0) / bones.length);
+    return { ...ctx, bones, center };
+  }
+  function projectEditorPoint(point, size) {
+    if (!editorView) return null;
+    size = size || editorView.size || 512;
+    const clip = transformPoint4(M.mul(editorView.vp, editorView.base), point);
+    if (!clip[3] || clip[3] <= 0) return null;
+    const nx = clip[0] / clip[3], ny = clip[1] / clip[3], nz = clip[2] / clip[3];
+    return { x: (nx * 0.5 + 0.5) * size, y: (0.5 - ny * 0.5) * size, z: nz, w: clip[3] };
+  }
+  const EDITOR_AXES = [
+    { name: 'X', vector: [1, 0, 0], color: '#f43f5e' },
+    { name: 'Y', vector: [0, 1, 0], color: '#22c55e' },
+    { name: 'Z', vector: [0, 0, 1], color: '#3b82f6' },
+  ];
+  function editorGizmo(size) {
+    size = size || 512;
+    const sel = selectedBoneGeometry();
+    if (!sel.center || !editorView) return null;
+    const origin = projectEditorPoint(sel.center, size);
+    if (!origin) return null;
+    const axes = EDITOR_AXES.map((def, axis) => {
+      const tip3 = sel.center.map((v, i) => v + def.vector[i]);
+      const tip = projectEditorPoint(tip3, size);
+      let dir = tip ? [tip.x - origin.x, tip.y - origin.y] : [1, 0];
+      const pixelsPerUnit = Math.hypot(dir[0], dir[1]) || 1;
+      dir = [dir[0] / pixelsPerUnit, dir[1] / pixelsPerUnit];
+      const length = 72;
+      return { ...def, axis, dir, pixelsPerUnit, length,
+        end: { x: origin.x + dir[0] * length, y: origin.y + dir[1] * length } };
+    });
+    return { center: sel.center, origin, axes, selection: sel, size };
+  }
+  function distanceToSegment(px, py, a, b) {
+    const vx = b.x - a.x, vy = b.y - a.y;
+    const len2 = vx * vx + vy * vy || 1;
+    const t = Math.max(0, Math.min(1, ((px - a.x) * vx + (py - a.y) * vy) / len2));
+    return { distance: Math.hypot(px - (a.x + vx * t), py - (a.y + vy * t)), t };
+  }
+  function editorRingPoints(gizmo, axisDef, segments) {
+    segments = segments || 40;
+    const others = EDITOR_AXES.filter(a => a.name !== axisDef.name);
+    const radius = 58 / Math.max(1, (gizmo.axes[0].pixelsPerUnit +
+      gizmo.axes[1].pixelsPerUnit + gizmo.axes[2].pixelsPerUnit) / 3);
+    const pts = [];
+    for (let i = 0; i <= segments; i++) {
+      const a = i / segments * Math.PI * 2;
+      const p3 = gizmo.center.map((v, j) => v +
+        (others[0].vector[j] * Math.cos(a) + others[1].vector[j] * Math.sin(a)) * radius);
+      pts.push(projectEditorPoint(p3, gizmo.size));
+    }
+    return pts;
+  }
+  function editorGizmoHit(x, y, size, tolerance) {
+    const gizmo = editorGizmo(size);
+    if (!gizmo) return null;
+    tolerance = tolerance || 13;
+    let best = null;
+    for (const axisDef of gizmo.axes) {
+      let hit = null;
+      if (S.editorTool === 'rotate') {
+        const pts = editorRingPoints(gizmo, axisDef);
+        for (let i = 0; i + 1 < pts.length; i++) {
+          if (!pts[i] || !pts[i + 1]) continue;
+          const d = distanceToSegment(x, y, pts[i], pts[i + 1]).distance;
+          if (!hit || d < hit.distance) hit = { distance: d };
+        }
+      } else {
+        const d = distanceToSegment(x, y, gizmo.origin, axisDef.end);
+        if (d.t > 0.14) hit = d;
+      }
+      if (hit && hit.distance <= tolerance && (!best || hit.distance < best.distance)) {
+        best = { axis: axisDef.axis, axisDef, gizmo, distance: hit.distance };
+      }
+    }
+    return best;
+  }
+  // ドラッグ量(px)を編集デルタへ。移動は軸方向成分、回転は軸に垂直な成分、
+  // 拡縮は軸方向成分を使うので、見えている矢印/リングに沿って操作できる。
+  function gizmoDragDelta(tool, axis, dx, dy, dir, pixelsPerUnit) {
+    const along = dx * dir[0] + dy * dir[1];
+    const perp = -dx * dir[1] + dy * dir[0];
+    if (tool === 'rotate') return { field: 'r', axis, delta: perp * 0.5 };
+    if (tool === 'scale') return { field: 's', axis, delta: along * 0.01 };
+    const units = along / Math.max(0.001, pixelsPerUnit || 1);
+    const vector = [0, 0, 0]; vector[axis] = units;
+    return { field: 't', axis, delta: units, vector };
+  }
+  function selectedRootBoneNames(names, geo) {
+    const byName = {}; geo.bones.forEach(b => { byName[b.name] = b; });
+    const selected = new Set(names);
+    return names.filter(name => {
+      let cur = byName[name], seen = new Set();
+      while (cur && cur.parent && !seen.has(cur.parent)) {
+        if (selected.has(cur.parent)) return false;
+        seen.add(cur.parent); cur = byName[cur.parent];
+      }
+      return true;
+    });
+  }
+  // ワールド空間の移動量を各ボーンの親空間へ変換して足す。
+  // 親子を同時選択した場合は親だけ動かし、子は追従させる（二重移動防止）。
+  function applyBoneWorldDelta(names, vector) {
+    const ctx = computeBoneWorldMatrices();
+    const roots = selectedRootBoneNames(names, ctx.geo);
+    let changed = 0;
+    for (const name of roots) {
+      const bone = ctx.byName[name];
+      if (!bone) continue;
+      const parentWorld = bone.parent && ctx.world[bone.parent]
+        ? ctx.world[bone.parent] : M.ident();
+      const local = inverseLinearVector(parentWorld, vector);
+      const e = getBoneEdit(name, true), [lo, hi] = BONE_LIMITS.t;
+      for (let i = 0; i < 3; i++) {
+        const v = Math.max(lo, Math.min(hi, e.t[i] + local[i]));
+        if (v !== e.t[i]) { e.t[i] = v; changed++; }
+      }
+    }
+    if (changed) persistBoneEdits();
+    return changed;
+  }
+  function applyEditorGizmoDrag(hit, dx, dy) {
+    if (!hit || !S.selectedBones.length) return 0;
+    const d = gizmoDragDelta(S.editorTool, hit.axis, dx, dy,
+      hit.axisDef.dir, hit.axisDef.pixelsPerUnit);
+    if (d.field === 't') return applyBoneWorldDelta(S.selectedBones, d.vector);
+    // 回転・拡縮も親子同時選択では親だけへ適用して二重化を避ける
+    const roots = selectedRootBoneNames(S.selectedBones, currentGeo());
+    return applyBoneDelta(roots, d.field, d.axis, d.delta);
+  }
+  function pointInTriangle(px, py, a, b, c) {
+    const den = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+    if (!den) return null;
+    const u = ((b.y - c.y) * (px - c.x) + (c.x - b.x) * (py - c.y)) / den;
+    const v = ((c.y - a.y) * (px - c.x) + (a.x - c.x) * (py - c.y)) / den;
+    const w = 1 - u - v;
+    return (u >= -0.001 && v >= -0.001 && w >= -0.001)
+      ? u * a.z + v * b.z + w * c.z : null;
+  }
+  // ビューポートクリックでボーン選択（投影したcube面への当たり判定）
+  function pickBoneAt(x, y, size) {
+    if (!editorView) return null;
+    const ctx = computeBoneWorldMatrices();
+    let best = null;
+    for (const bone of ctx.geo.bones) {
+      if (ctx.hidden.has(bone.name)) continue;
+      for (const cube of bone.cubes || []) {
+        const m = cubeWorldMatrix(bone, cube, ctx.world);
+        const pts = cubeCorners(cube).map(pt =>
+          projectEditorPoint(transformPoint(m, pt), size || 512));
+        if (pts.some(pt => !pt)) continue;
+        for (const face of CUBE_FACES) {
+          const [a, b, c, d] = face.map(i => pts[i]);
+          const z = pointInTriangle(x, y, a, b, c) ?? pointInTriangle(x, y, a, c, d);
+          if (z !== null && (!best || z < best.z)) best = { name: bone.name, z };
+        }
+      }
+    }
+    return best ? best.name : null;
+  }
+
   // cube 1個分の頂点/UV/法線（面UV形式・box UV形式の両対応）
   function geoCubeGeometry(cube, texW, texH) {
     texW = texW || 64; texH = texH || 64;
@@ -766,27 +1029,12 @@
         }
       }
     }
-    // ポーズは bone 回転に足す
-    const pose = {
-      head: [S.pitch * 0.3 / D2R, S.poseHead / D2R, 0],
-      body: [0, S.poseBody / D2R, 0],
-      rightArm: [S.poseArmR / D2R, 0, 0], leftArm: [S.poseArmL / D2R, 0, 0],
-      rightLeg: [S.poseLeg / D2R, 0, 0], leftLeg: [-S.poseLeg / D2R, 0, 0],
-    };
-    const world = {};
-    const hidden = hiddenBoneNames(geo);
-    const boneWorld = (bone) => {
-      if (world[bone.name]) return world[bone.name];
-      const parent = bone.parent ? geo.bones.find(b => b.name === bone.parent) : null;
-      const pw = parent ? boneWorld(parent) : M.ident();
-      world[bone.name] = M.mul(pw, boneLocalMat(bone, pose[bone.name]));
-      return world[bone.name];
-    };
+    const { world, hidden } = computeBoneWorldMatrices(geo);
     // 正面(north=-z)をカメラ側へ: z反転（xはそのまま=左腕が画面右）
     const base = M.mul(off, [1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,0,1]);
     for (const item of geoBuffers) {
       if (hidden.has(item.bone.name)) continue; // 上級モードの非表示（子孫含む）
-      const model = M.mul(base, M.mul(boneWorld(item.bone),
+      const model = M.mul(base, M.mul(world[item.bone.name],
         item.cube.rotation ? pivotMat(item.cube.pivot || item.bone.pivot, item.cube.rotation) : M.ident()));
       const bind = (buf, attr, size) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf);
         const loc = gl.getAttribLocation(glProg, attr);
@@ -837,6 +1085,9 @@
     const vp = M.mul(M.persp(S.fov, 1, 0.1, 300), view);
     // 画面オフセット
     const off = M.trans(S.offX / 8, -S.offY / 8, 0);
+    // 上級モードのオーバーレイ投影用（書き出し画像には含めない）
+    editorView = { vp, off, base: M.mul(off, [1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,0,1]),
+      right, up, fwd, cam, size, targetY };
 
     gl.useProgram(glProg);
     gl.activeTexture(gl.TEXTURE0);
@@ -873,6 +1124,116 @@
   const norm3 = (v) => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
   const cross3 = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
   const dot3 = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+
+  /* 上級モードのビューポートオーバーレイ。canvasPost の上へ描くだけなので
+     PNG書き出し・GB・フレーム・カスタムシェーダーには一切入らない。 */
+  function drawEditorOverlay() {
+    if (!canvasOverlay) return;
+    const size = canvasOverlay.width;
+    const ctx = canvasOverlay.getContext('2d');
+    ctx.clearRect(0, 0, size, size);
+    if (S.uiMode !== 'advanced' || S.mode !== '3d' || !editorView) return;
+    const line = (a, b, color, width, alpha) => {
+      if (!a || !b) return;
+      ctx.save();
+      ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+      ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = width + 2;
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      ctx.strokeStyle = color; ctx.lineWidth = width;
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      ctx.restore();
+    };
+    // 床グリッド（y=0、4px間隔、X/Z軸は色付き）
+    if (S.editorGrid) {
+      for (let i = -24; i <= 24; i += 4) {
+        const major = i === 0;
+        line(projectEditorPoint([i, 0, -24], size), projectEditorPoint([i, 0, 24], size),
+          major ? '#3b82f6' : '#ffffff', major ? 1.6 : 1, major ? 0.85 : 0.28);
+        line(projectEditorPoint([-24, 0, i], size), projectEditorPoint([24, 0, i], size),
+          major ? '#f43f5e' : '#ffffff', major ? 1.6 : 1, major ? 0.85 : 0.28);
+      }
+    }
+    const gizmo = editorGizmo(size);
+    // 選択ボーンのワイヤーフレーム枠 + pivot
+    if (gizmo) {
+      for (const item of gizmo.selection.bones) {
+        for (const corners of item.cubes) {
+          const pts = corners.map(pt => projectEditorPoint(pt, size));
+          for (const [a, b] of CUBE_EDGES) {
+            line(pts[a], pts[b], item.hidden ? '#94a3b8' : '#facc15', 1.8, 0.95);
+          }
+        }
+        const pivot = projectEditorPoint(item.pivot, size);
+        if (pivot) {
+          ctx.save();
+          ctx.fillStyle = '#facc15'; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.arc(pivot.x, pivot.y, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.restore();
+        }
+      }
+      // ギズモ: 移動=矢印 / 回転=リング / 拡縮=四角ハンドル
+      for (const axisDef of gizmo.axes) {
+        if (S.editorTool === 'rotate') {
+          const pts = editorRingPoints(gizmo, axisDef);
+          for (let i = 0; i + 1 < pts.length; i++) line(pts[i], pts[i + 1], axisDef.color, 2.4, 0.95);
+          const labelPt = pts[Math.floor(pts.length / 8)];
+          if (labelPt) {
+            ctx.save(); ctx.font = 'bold 13px sans-serif'; ctx.fillStyle = axisDef.color;
+            ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 3;
+            ctx.strokeText(axisDef.name, labelPt.x + 4, labelPt.y - 4);
+            ctx.fillText(axisDef.name, labelPt.x + 4, labelPt.y - 4); ctx.restore();
+          }
+        } else {
+          line(gizmo.origin, axisDef.end, axisDef.color, 3, 1);
+          ctx.save(); ctx.fillStyle = axisDef.color; ctx.strokeStyle = 'rgba(0,0,0,.65)';
+          ctx.lineWidth = 1.2;
+          if (S.editorTool === 'scale') {
+            ctx.fillRect(axisDef.end.x - 6, axisDef.end.y - 6, 12, 12);
+            ctx.strokeRect(axisDef.end.x - 6, axisDef.end.y - 6, 12, 12);
+          } else {
+            const [dx, dy] = axisDef.dir, px = -dy, py = dx;
+            ctx.beginPath();
+            ctx.moveTo(axisDef.end.x + dx * 10, axisDef.end.y + dy * 10);
+            ctx.lineTo(axisDef.end.x + px * 6, axisDef.end.y + py * 6);
+            ctx.lineTo(axisDef.end.x - px * 6, axisDef.end.y - py * 6);
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+          }
+          ctx.font = 'bold 13px sans-serif';
+          ctx.strokeText(axisDef.name, axisDef.end.x + 8, axisDef.end.y - 6);
+          ctx.fillText(axisDef.name, axisDef.end.x + 8, axisDef.end.y - 6);
+          ctx.restore();
+        }
+      }
+      ctx.save();
+      ctx.fillStyle = '#ffffff'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(gizmo.origin.x, gizmo.origin.y, 4.5, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke(); ctx.restore();
+    }
+    // 右上の軸コンパス（カメラ向き表示）
+    const center = { x: size - 56, y: 56 }, radius = 34;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15,23,42,.55)'; ctx.strokeStyle = 'rgba(255,255,255,.35)';
+    ctx.beginPath(); ctx.arc(center.x, center.y, radius + 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    const compass = EDITOR_AXES.map(def => {
+      // モデル空間→表示空間はbaseでz反転しているので、コンパスも同じ向きに合わせる
+      const v = [def.vector[0], def.vector[1], -def.vector[2]];
+      const sx = v[0] * editorView.right[0] + v[1] * editorView.right[1] + v[2] * editorView.right[2];
+      const sy = -(v[0] * editorView.up[0] + v[1] * editorView.up[1] + v[2] * editorView.up[2]);
+      const depth = -(v[0] * editorView.fwd[0] + v[1] * editorView.fwd[1] + v[2] * editorView.fwd[2]);
+      const len = Math.hypot(sx, sy) || 1;
+      return { ...def, depth,
+        end: { x: center.x + sx / len * radius * Math.min(1, len),
+               y: center.y + sy / len * radius * Math.min(1, len) } };
+    }).sort((a, b) => a.depth - b.depth);
+    for (const axisDef of compass) {
+      line(center, axisDef.end, axisDef.color, 2.4, axisDef.depth < 0 ? 0.45 : 1);
+      ctx.font = 'bold 12px sans-serif'; ctx.fillStyle = axisDef.color;
+      ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.lineWidth = 3;
+      ctx.strokeText(axisDef.name, axisDef.end.x - 4, axisDef.end.y + 4);
+      ctx.fillText(axisDef.name, axisDef.end.x - 4, axisDef.end.y + 4);
+    }
+    ctx.restore();
+  }
 
   /* ---------- カスタムシェーダー（ポストプロセス） ----------
      ユーザーの fragment shader を別WebGLキャンバスで実行し、
@@ -1021,7 +1382,34 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
 #pfp-panel .pfp-on-green:hover{background:var(--pfp-green-hover);}
 #pfp-panel .pfp-on-pink{background:var(--pfp-pink-bg);color:var(--pfp-pink-text);border:1px solid var(--pfp-pink-border);}
 #pfp-panel .pfp-on-sky{background:var(--pfp-sky-bg);color:var(--pfp-sky-text);border:1px solid var(--pfp-sky-border);}
-#pfp-panel select,#pfp-panel input[type=text]{background:var(--pfp-input-bg);border:1px solid var(--pfp-input-border);color:var(--pfp-input-text);}`;
+#pfp-panel select,#pfp-panel input[type=text]{background:var(--pfp-input-bg);border:1px solid var(--pfp-input-border);color:var(--pfp-input-text);}
+#pfp-panel .pfp-simple-wrap{display:flex;flex-wrap:wrap;gap:16px;justify-content:center;align-items:flex-start;max-width:1060px;margin:0 auto;}
+#pfp-panel .pfp-simple-left{display:flex;flex-direction:column;gap:10px;align-items:center;}
+#pfp-panel .pfp-settings-column{display:flex;flex-direction:column;gap:12px;width:min(360px,92vw);}
+#pfp-panel .pfp-stage{position:relative;width:min(480px,92vw);aspect-ratio:1;border-radius:18px;overflow:hidden;border:1px solid var(--pfp-stage-border);background:repeating-conic-gradient(var(--pfp-checker-a) 0% 25%,var(--pfp-checker-b) 0% 50%) 0 0/24px 24px;touch-action:none;cursor:grab;}
+#pfp-panel .pfp-editor{display:none;box-sizing:border-box;flex-direction:column;width:min(1320px,98vw);margin:0 auto;border:1px solid var(--pfp-section-border);border-radius:16px;overflow:hidden;background:var(--pfp-section-bg);box-shadow:0 18px 50px rgba(0,0,0,.22);}
+#pfp-panel .pfp-editor-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border-bottom:1px solid var(--pfp-section-border);background:var(--pfp-section-bg);}
+#pfp-panel .pfp-editor-toolbar-modes{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+#pfp-panel .pfp-editor-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto;}
+#pfp-panel .pfp-tool-btn[aria-pressed="true"]{background:var(--pfp-sky-bg);color:var(--pfp-sky-text);border-color:var(--pfp-sky-border);}
+#pfp-panel .pfp-editor-main{display:grid;grid-template-columns:248px minmax(0,1fr) 312px;height:min(820px,calc(100vh - 150px));min-height:560px;align-items:stretch;}
+#pfp-panel .pfp-editor-panel{padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;}
+#pfp-panel .pfp-outliner{border-right:1px solid var(--pfp-section-border);}
+#pfp-panel .pfp-properties{border-left:1px solid var(--pfp-section-border);overflow-y:auto;}
+#pfp-panel .pfp-panel-title{font-size:12px;font-weight:800;letter-spacing:.04em;color:var(--pfp-heading);border-bottom:1px solid var(--pfp-heading-border);padding-bottom:6px;}
+#pfp-panel .pfp-editor-viewport{display:flex;align-items:center;justify-content:center;padding:14px;min-width:0;background:radial-gradient(circle at 50% 42%,rgba(125,211,252,.14),transparent 58%);}
+#pfp-panel .pfp-editor-viewport .pfp-stage{width:min(760px,100%,calc(100vh - 225px));min-width:min(300px,92vw);border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.28);}
+#pfp-panel .pfp-bone-list{flex:1;min-height:240px;overflow-y:auto;border:1px solid var(--pfp-section-border);border-radius:10px;padding:4px;display:flex;flex-direction:column;gap:1px;background:rgba(0,0,0,.08);}
+body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
+#pfp-panel .pfp-transform-group{border:1px solid var(--pfp-section-border);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;}
+#pfp-panel .pfp-transform-title{font-size:11px;font-weight:800;color:var(--pfp-heading);}
+#pfp-panel .pfp-editor-status{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:7px 12px;border-top:1px solid var(--pfp-section-border);font-size:11px;color:var(--pfp-hint);background:var(--pfp-section-bg);}
+#pfp-panel .pfp-editor-status .pfp-status{text-align:left!important;min-height:0!important;}
+#pfp-panel .pfp-editor-status-info{margin-left:auto;font-variant-numeric:tabular-nums;}
+#pfp-panel .pfp-editor-settings{padding:12px;border-top:1px solid var(--pfp-section-border);display:flex;flex-direction:column;gap:10px;}
+#pfp-panel .pfp-editor-settings .pfp-settings-column{width:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));align-items:start;}
+@media (max-width:1020px){#pfp-panel .pfp-editor-main{grid-template-columns:220px minmax(0,1fr);height:auto;}#pfp-panel .pfp-properties{grid-column:1/-1;border-left:0;border-top:1px solid var(--pfp-section-border);max-height:70vh;}#pfp-panel .pfp-editor-viewport .pfp-stage{width:min(680px,100%);}}
+@media (max-width:680px){#pfp-panel .pfp-editor-main{grid-template-columns:minmax(0,1fr);min-height:0;}#pfp-panel .pfp-editor-viewport{order:-1;padding:8px;}#pfp-panel .pfp-outliner{border-right:0;border-top:1px solid var(--pfp-section-border);}#pfp-panel .pfp-bone-list{min-height:180px;max-height:260px;}#pfp-panel .pfp-editor-tools{margin-left:0;}}`;
     document.head.appendChild(st);
   }
   const MODEL_KEY = 'pfpModel', GEO_KEY = 'pfpUploadedGeo';
@@ -1086,6 +1474,11 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
   }
   /* ---------- 上級モードUI ---------- */
   let uiModeBtns = {}, advSecEl = null, shaderSecEl = null;
+  let editorShellEl = null, editorViewportEl = null, editorToolbarModesEl = null;
+  let editorStatusSlotEl = null, editorSettingsSlotEl = null, editorStatusInfoEl = null;
+  let outlinerPanelEl = null, propertiesPanelEl = null, editorToolBtns = {}, editorGridBtn = null;
+  let simpleWrapEl = null, simpleLeftEl = null, settingsColumnEl = null;
+  let uiRowEl = null, modeRowEl = null, stageEl = null;
   let boneListEl = null, boneSelInfoEl = null, boneVisCb = null, boneEditorRows = [], lastBoneIdx = -1;
   let shaderTextEl = null, shaderErrEl = null, shaderPresetSel = null;
   function syncShaderError() {
@@ -1100,12 +1493,54 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     syncUiMode();
     requestRender();
   }
+  function setEditorTool(tool) {
+    if (!['move', 'rotate', 'scale'].includes(tool)) return;
+    S.editorTool = tool;
+    persistEditorPrefs();
+    syncEditorChrome();
+    requestRender();
+  }
+  function syncEditorChrome() {
+    for (const [tool, b] of Object.entries(editorToolBtns)) {
+      b.setAttribute('aria-pressed', S.editorTool === tool ? 'true' : 'false');
+    }
+    if (editorGridBtn) editorGridBtn.setAttribute('aria-pressed', S.editorGrid ? 'true' : 'false');
+    if (editorStatusInfoEl) {
+      const toolLabel = { move: '移動 (G)', rotate: '回転 (R)', scale: '拡縮 (S)' }[S.editorTool];
+      const sel = S.selectedBones.length ? S.selectedBones.join(', ') : '未選択';
+      const text = `${currentGeo().name} / ${toolLabel} / 選択: ${sel}` +
+        ` / カメラ yaw ${(S.yaw * 180 / Math.PI).toFixed(0)}° pitch ${(S.pitch * 180 / Math.PI).toFixed(0)}°`;
+      if (editorStatusInfoEl.textContent !== text) editorStatusInfoEl.textContent = text;
+    }
+  }
   function syncUiMode() {
     for (const [m, b] of Object.entries(uiModeBtns)) {
       b.className = btnCls + ' ' + (S.uiMode === m ? 'pfp-on-sky' : 'pfp-btn');
     }
-    if (advSecEl) advSecEl.style.display = S.uiMode === 'advanced' ? 'flex' : 'none';
     if (shaderSecEl) shaderSecEl.style.display = S.uiMode === 'advanced' ? 'flex' : 'none';
+    if (!editorShellEl || !simpleWrapEl) { syncEditorChrome(); return; }
+    if (S.uiMode === 'advanced') {
+      // Blockbench風: 左アウトライナー / 中央ビューポート / 右プロパティ。
+      // stage・設定列は同じDOMノードを移すのでWebGLや入力状態はそのまま。
+      simpleWrapEl.style.display = 'none';
+      editorShellEl.style.display = 'flex';
+      editorToolbarModesEl.appendChild(uiRowEl);
+      editorToolbarModesEl.appendChild(modeRowEl);
+      editorViewportEl.appendChild(stageEl);
+      editorStatusSlotEl.appendChild(statusEl);
+      editorSettingsSlotEl.appendChild(settingsColumnEl);
+    } else {
+      // 簡易モードは元のDOM順・レイアウトへ完全に戻す
+      editorShellEl.style.display = 'none';
+      simpleWrapEl.style.display = 'flex';
+      simpleLeftEl.appendChild(uiRowEl);
+      simpleLeftEl.appendChild(modeRowEl);
+      simpleLeftEl.appendChild(stageEl);
+      simpleLeftEl.appendChild(statusEl);
+      simpleWrapEl.appendChild(settingsColumnEl);
+    }
+    if (stageEl) stageEl.style.cursor = S.uiMode === 'advanced' ? 'default' : 'grab';
+    syncEditorChrome();
   }
   function boneDepth(geo, bone) {
     const byName = {}; geo.bones.forEach(b => { byName[b.name] = b; });
@@ -1198,25 +1633,28 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
       eye.textContent = (!e || e.visible) ? '表示' : '非表示';
       eye.style.opacity = (!e || e.visible) ? '1' : '0.5';
     }
+    syncEditorChrome();
   }
-  function buildAdvancedUI(sec) {
-    sec.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">ボーン一つ一つを移動・回転・リサイズ・表示/非表示。複数選択するとスライダー/数値の変化分が全員に足されます。編集はモデル別に保存され、3D描画と書き出しに反映されます（2D正面には未反映）。</div>`));
-    boneSelInfoEl = el(`<div style="font-size:11px;color:var(--pfp-label);word-break:break-all;"></div>`);
-    sec.appendChild(boneSelInfoEl);
-    boneListEl = el(`<div style="max-height:220px;overflow-y:auto;border:1px solid var(--pfp-section-border);border-radius:10px;padding:4px;display:flex;flex-direction:column;gap:1px;"></div>`);
-    sec.appendChild(boneListEl);
-    const btnRow = el(`<div style="display:flex;gap:6px;flex-wrap:wrap;"></div>`);
-    const mkBtn = (label, fn) => {
+  function buildAdvancedUI(outliner, properties) {
+    // 左: アウトライナー（ボーンツリー）
+    outliner.appendChild(el(`<div class="pfp-panel-title">アウトライナー</div>`));
+    outliner.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">クリック選択 / Ctrl+クリック複数 / Shift+クリック範囲。ビューポートのモデルをクリックしても選択できます。</div>`));
+    boneListEl = el(`<div class="pfp-bone-list"></div>`);
+    outliner.appendChild(boneListEl);
+    const outBtnRow = el(`<div style="display:flex;gap:6px;flex-wrap:wrap;"></div>`);
+    const mkOutBtn = (label, fn) => {
       const b = el(`<button type="button" class="${btnCls} pfp-btn">${label}</button>`);
-      b.addEventListener('click', fn); btnRow.appendChild(b);
+      b.addEventListener('click', fn); outBtnRow.appendChild(b);
     };
-    mkBtn('全選択', () => { S.selectedBones = currentGeo().bones.map(b => b.name); syncBoneEditor(); });
-    mkBtn('選択解除', () => { S.selectedBones = []; syncBoneEditor(); });
-    mkBtn('選択リセット', () => { resetBones(S.selectedBones); syncBoneEditor(); requestRender(); });
-    mkBtn('全ボーンリセット', () => {
-      resetBones(currentGeo().bones.map(b => b.name)); syncBoneEditor(); requestRender();
-    });
-    sec.appendChild(btnRow);
+    mkOutBtn('全選択', () => { S.selectedBones = currentGeo().bones.map(b => b.name); syncBoneEditor(); requestRender(); });
+    mkOutBtn('選択解除', () => { S.selectedBones = []; syncBoneEditor(); requestRender(); });
+    outliner.appendChild(outBtnRow);
+
+    // 右: プロパティ（選択情報・表示・トランスフォーム数値）
+    properties.appendChild(el(`<div class="pfp-panel-title">プロパティ</div>`));
+    boneSelInfoEl = el(`<div style="font-size:11px;color:var(--pfp-label);word-break:break-all;"></div>`);
+    properties.appendChild(boneSelInfoEl);
+    properties.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">移動・回転・拡縮はスライダー、数値、ビューポートのギズモで編集できます。複数選択時は変化分が全員に足され、編集はモデル別に保存されます（2D正面には未反映）。</div>`));
     const visRow = el(`<label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--pfp-label);">
       <input type="checkbox" checked style="accent-color:#22c55e;"> 表示する（選択中すべて。親を消すと子も消えます）</label>`);
     boneVisCb = visRow.querySelector('input');
@@ -1224,15 +1662,27 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
       setBoneVisible(S.selectedBones, boneVisCb.checked);
       syncBoneEditor(); requestRender();
     });
-    sec.appendChild(visRow);
+    properties.appendChild(visRow);
+    const resetRow = el(`<div style="display:flex;gap:6px;flex-wrap:wrap;"></div>`);
+    const mkResetBtn = (label, fn) => {
+      const b = el(`<button type="button" class="${btnCls} pfp-btn">${label}</button>`);
+      b.addEventListener('click', fn); resetRow.appendChild(b);
+    };
+    mkResetBtn('選択リセット', () => { resetBones(S.selectedBones); syncBoneEditor(); requestRender(); });
+    mkResetBtn('全ボーンリセット', () => {
+      resetBones(currentGeo().bones.map(b => b.name)); syncBoneEditor(); requestRender();
+    });
+    properties.appendChild(resetRow);
     // 移動/回転/拡縮 × XYZ: スライダー + 数値指定（どちらもデルタ方式）
     boneEditorRows = [];
     const FIELDS = [['t', '移動', -20, 20, 0.1], ['r', '回転°', -180, 180, 1], ['s', '拡縮', 0, 3, 0.01]];
+    const AXIS_COLORS = ['#f43f5e', '#22c55e', '#3b82f6'];
     for (const [field, label, min, max, step] of FIELDS) {
+      const group = el(`<div class="pfp-transform-group"><div class="pfp-transform-title">${label}</div></div>`);
       for (let axis = 0; axis < 3; axis++) {
         const rowEl = el(`<label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--pfp-label);">
-          <span style="width:52px;flex:none;font-weight:600;">${label}${'XYZ'[axis]}</span>
-          <input type="range" min="${min}" max="${max}" step="${step}" style="flex:1;accent-color:#e879f9;">
+          <span style="width:18px;flex:none;font-weight:800;color:${AXIS_COLORS[axis]};">${'XYZ'[axis]}</span>
+          <input type="range" min="${min}" max="${max}" step="${step}" style="flex:1;min-width:0;accent-color:${AXIS_COLORS[axis]};">
           <input type="number" step="${step}" style="width:66px;flex:none;border-radius:8px;padding:3px 6px;font-size:12px;background:var(--pfp-input-bg);border:1px solid var(--pfp-input-border);color:var(--pfp-input-text);"></label>`);
         const range = rowEl.querySelector('input[type=range]');
         const num = rowEl.querySelector('input[type=number]');
@@ -1251,8 +1701,9 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
           syncBoneEditor(); requestRender();
         });
         boneEditorRows.push(row);
-        sec.appendChild(rowEl);
+        group.appendChild(rowEl);
       }
+      properties.appendChild(group);
     }
   }
   function buildShaderUI(sec) {
@@ -1296,19 +1747,21 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     sec.appendChild(row); sec.appendChild(shaderTextEl); sec.appendChild(shaderErrEl);
     syncShaderError();
   }
-  let canvas2d, canvas3d, canvasPost, statusEl, modeBtns = {}, syncers = [];
+  let canvas2d, canvas3d, canvasPost, canvasOverlay, statusEl, modeBtns = {}, syncers = [];
   function buildUI() {
     const panel = $('pfp-panel');
     panel.innerHTML = '';
     ensureThemeStyle();
     panel.style.background = 'var(--pfp-bg)';
     panel.style.color = 'var(--pfp-text)';
-    const wrap = el(`<div style="display:flex;flex-wrap:wrap;gap:16px;justify-content:center;align-items:flex-start;max-width:1060px;margin:0 auto;"></div>`);
-    const left = el(`<div style="display:flex;flex-direction:column;gap:10px;align-items:center;"></div>`);
-    const right = el(`<div style="display:flex;flex-direction:column;gap:12px;width:min(360px,92vw);"></div>`);
+    const wrap = el(`<div class="pfp-simple-wrap"></div>`);
+    const left = el(`<div class="pfp-simple-left"></div>`);
+    const right = el(`<div class="pfp-settings-column"></div>`);
+    simpleWrapEl = wrap; simpleLeftEl = left; settingsColumnEl = right;
 
     // 簡易/上級 切替
     const uiRow = el(`<div style="display:flex;gap:8px;"></div>`);
+    uiRowEl = uiRow;
     [['simple', '簡易モード'], ['advanced', '上級モード']].forEach(([v, label]) => {
       const b = el(`<button type="button" class="${btnCls} pfp-btn">${label}</button>`);
       b.addEventListener('click', () => setUiMode(v));
@@ -1318,6 +1771,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
 
     // モード切替
     const modeRow = el(`<div style="display:flex;gap:8px;"></div>`);
+    modeRowEl = modeRow;
     const mkMode = (mode, label, activeCls) => {
       const b = el(`<button type="button" class="${btnCls}">${label}</button>`);
       b.addEventListener('click', () => { S.mode = mode; syncMode(); requestRender(); });
@@ -1328,28 +1782,149 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     mkMode('3d', '無駄に使うｗ (3D・シェーダー)', 'pfp-on-pink');
     left.appendChild(modeRow);
 
-    const stage = el(`<div style="position:relative;width:min(480px,92vw);aspect-ratio:1;border-radius:18px;overflow:hidden;border:1px solid var(--pfp-stage-border);background:repeating-conic-gradient(var(--pfp-checker-a) 0% 25%, var(--pfp-checker-b) 0% 50%) 0 0/24px 24px;touch-action:none;cursor:grab;"></div>`);
+    const stage = el(`<div class="pfp-stage"></div>`);
+    stageEl = stage;
     canvas2d = el(`<canvas width="512" height="512" style="width:100%;height:100%;display:block;image-rendering:pixelated;"></canvas>`);
     canvas3d = el(`<canvas width="512" height="512" style="width:100%;height:100%;display:none;"></canvas>`);
     canvasPost = el(`<canvas width="512" height="512" style="position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated;pointer-events:none;"></canvas>`);
-    stage.appendChild(canvas2d); stage.appendChild(canvas3d); stage.appendChild(canvasPost);
+    // 上級モード専用オーバーレイ（グリッド/選択枠/ギズモ/コンパス。書き出しには入らない）
+    canvasOverlay = el(`<canvas width="512" height="512" style="position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;"></canvas>`);
+    stage.appendChild(canvas2d); stage.appendChild(canvas3d);
+    stage.appendChild(canvasPost); stage.appendChild(canvasOverlay);
     left.appendChild(stage);
-    statusEl = el(`<div style="font-size:12px;color:var(--pfp-label);min-height:16px;text-align:center;"></div>`);
+    statusEl = el(`<div class="pfp-status" style="font-size:12px;color:var(--pfp-label);min-height:16px;text-align:center;"></div>`);
     left.appendChild(statusEl);
 
-    // ドラッグ: 3Dは回転、2Dは位置。ホイールでズーム
+    // 上級モード: Blockbench風エディタシェル
+    // 上=ツールバー / 左=アウトライナー / 中央=ビューポート / 右=プロパティ / 下=ステータスバー
+    editorShellEl = el(`<div class="pfp-editor">
+      <div class="pfp-editor-toolbar">
+        <div class="pfp-editor-toolbar-modes"></div>
+        <div class="pfp-editor-tools"></div>
+      </div>
+      <div class="pfp-editor-main">
+        <aside class="pfp-editor-panel pfp-outliner"></aside>
+        <main class="pfp-editor-viewport"></main>
+        <aside class="pfp-editor-panel pfp-properties"></aside>
+      </div>
+      <div class="pfp-editor-status">
+        <span class="pfp-editor-status-slot"></span>
+        <span>ドラッグ: カメラ回転 / ギズモ: 軸ドラッグ / クリック: ボーン選択 / G・R・S: ツール切替</span>
+        <span class="pfp-editor-status-info"></span>
+      </div>
+      <div class="pfp-editor-settings">
+        <div class="pfp-panel-title">スキン・モデル・背景・書き出し</div>
+        <div class="pfp-editor-settings-slot"></div>
+      </div>
+    </div>`);
+    editorToolbarModesEl = editorShellEl.querySelector('.pfp-editor-toolbar-modes');
+    editorViewportEl = editorShellEl.querySelector('.pfp-editor-viewport');
+    outlinerPanelEl = editorShellEl.querySelector('.pfp-outliner');
+    propertiesPanelEl = editorShellEl.querySelector('.pfp-properties');
+    editorStatusSlotEl = editorShellEl.querySelector('.pfp-editor-status-slot');
+    editorStatusInfoEl = editorShellEl.querySelector('.pfp-editor-status-info');
+    editorSettingsSlotEl = editorShellEl.querySelector('.pfp-editor-settings-slot');
+    const editorToolsEl = editorShellEl.querySelector('.pfp-editor-tools');
+    editorToolBtns = {};
+    [['move', '↔ 移動'], ['rotate', '⟳ 回転'], ['scale', '⤢ 拡縮']].forEach(([tool, label]) => {
+      const b = el(`<button type="button" class="${btnCls} pfp-btn pfp-tool-btn" aria-pressed="false">${label}</button>`);
+      b.addEventListener('click', () => setEditorTool(tool));
+      editorToolBtns[tool] = b; editorToolsEl.appendChild(b);
+    });
+    editorGridBtn = el(`<button type="button" class="${btnCls} pfp-btn pfp-tool-btn" aria-pressed="true">グリッド</button>`);
+    editorGridBtn.addEventListener('click', () => {
+      S.editorGrid = !S.editorGrid; persistEditorPrefs(); syncEditorChrome(); requestRender();
+    });
+    editorToolsEl.appendChild(editorGridBtn);
+    const mkEditorBtn = (label, fn) => {
+      const b = el(`<button type="button" class="${btnCls} pfp-btn">${label}</button>`);
+      b.addEventListener('click', fn); editorToolsEl.appendChild(b);
+    };
+    mkEditorBtn('選択リセット', () => { resetBones(S.selectedBones); syncBoneEditor(); requestRender(); });
+    mkEditorBtn('カメラリセット', () => {
+      S.yaw = -0.5; S.pitch = 0.18; S.dist = 46; S.scale = 1; S.offX = 0; S.offY = 0;
+      syncers.forEach(f => f()); syncEditorChrome(); requestRender();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (!active || S.uiMode !== 'advanced' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' ||
+        t.tagName === 'SELECT' || t.isContentEditable)) return;
+      const tool = { g: 'move', r: 'rotate', s: 'scale' }[e.key.toLowerCase()];
+      if (tool) setEditorTool(tool);
+    });
+
+    // ドラッグ: 簡易は従来通り（3D回転/2D位置）。上級はギズモ軸ドラッグを優先し、
+    // それ以外はカメラ回転、動かさず離したらクリックとしてボーン選択する。
     let drag = null;
-    stage.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; stage.setPointerCapture(e.pointerId); });
+    const stagePoint = (e) => {
+      const r = stage.getBoundingClientRect();
+      return { x: (e.clientX - r.left) / r.width * 512,
+               y: (e.clientY - r.top) / r.height * 512, rect: r };
+    };
+    stage.addEventListener('pointerdown', (e) => {
+      const pt = stagePoint(e);
+      let gizmoHit = null;
+      if (S.uiMode === 'advanced' && S.mode === '3d') {
+        gizmoHit = editorGizmoHit(pt.x, pt.y, 512, e.pointerType === 'touch' ? 22 : 13);
+      }
+      drag = { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY,
+        moved: 0, gizmoHit, point: pt };
+      stage.setPointerCapture(e.pointerId);
+      stage.style.cursor = gizmoHit ? 'grabbing' : 'grab';
+    });
     stage.addEventListener('pointermove', (e) => {
-      if (!drag) return;
+      if (!drag) {
+        if (S.uiMode === 'advanced' && S.mode === '3d') {
+          const pt = stagePoint(e);
+          stage.style.cursor = editorGizmoHit(pt.x, pt.y, 512,
+            e.pointerType === 'touch' ? 22 : 13) ? 'grab' : 'default';
+        }
+        return;
+      }
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      drag = { x: e.clientX, y: e.clientY };
-      if (S.mode === '3d') { S.yaw += dx * 0.01; S.pitch = Math.max(-1.2, Math.min(1.2, S.pitch + dy * 0.01)); }
-      else { S.offX += dx / 4; S.offY += dy / 4; syncers.forEach(f => f()); }
+      drag.moved += Math.abs(dx) + Math.abs(dy);
+      drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.gizmoHit) {
+        // 画面pxを512座標へ換算してギズモへ。カメラは回さない。
+        const scale = 512 / Math.max(1, drag.point.rect.width);
+        if (applyEditorGizmoDrag(drag.gizmoHit, dx * scale, dy * scale)) syncBoneEditor();
+        // 移動でpivotが動くので、同じ軸のままギズモ位置・向きを取り直す
+        const fresh = editorGizmo(512);
+        if (fresh) {
+          const axisDef = fresh.axes[drag.gizmoHit.axis];
+          drag.gizmoHit = { axis: axisDef.axis, axisDef, gizmo: fresh, distance: 0 };
+        }
+      } else if (S.mode === '3d') {
+        S.yaw += dx * 0.01;
+        S.pitch = Math.max(-1.2, Math.min(1.2, S.pitch + dy * 0.01));
+        syncEditorChrome();
+      } else { S.offX += dx / 4; S.offY += dy / 4; syncers.forEach(f => f()); }
       requestRender();
     });
-    stage.addEventListener('pointerup', () => { drag = null; });
-    stage.addEventListener('pointercancel', () => { drag = null; });
+    const endDrag = (e, cancelled) => {
+      if (!drag) return;
+      const wasClick = !cancelled && !drag.gizmoHit && drag.moved < 5 &&
+        S.uiMode === 'advanced' && S.mode === '3d';
+      const pt = stagePoint(e);
+      drag = null;
+      stage.style.cursor = S.uiMode === 'advanced' ? 'default' : 'grab';
+      if (wasClick) {
+        const picked = pickBoneAt(pt.x, pt.y, 512);
+        if (picked) {
+          if (e.ctrlKey || e.metaKey) {
+            S.selectedBones = S.selectedBones.includes(picked)
+              ? S.selectedBones.filter(n => n !== picked)
+              : [...S.selectedBones, picked];
+          } else if (e.shiftKey) {
+            if (!S.selectedBones.includes(picked)) S.selectedBones.push(picked);
+          } else S.selectedBones = [picked];
+          syncBoneEditor(); requestRender();
+        }
+      }
+    };
+    stage.addEventListener('pointerup', (e) => endDrag(e, false));
+    stage.addEventListener('pointercancel', (e) => endDrag(e, true));
     stage.addEventListener('wheel', (e) => {
       e.preventDefault();
       S.scale = Math.max(0.3, Math.min(3, S.scale * (e.deltaY < 0 ? 1.08 : 0.93)));
@@ -1494,13 +2069,12 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     sec3d.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">プレビューをドラッグで回転、ホイールでズーム。</div>`));
     right.appendChild(sec3d);
 
-    // 上級モード: ボーン編集 + カスタムシェーダー（簡易では隠す）
-    advSecEl = section('上級モード: ボーン編集');
-    buildAdvancedUI(advSecEl);
-    right.appendChild(advSecEl);
+    // 上級モード: 左アウトライナー / 右プロパティ（+カスタムシェーダー）
+    advSecEl = propertiesPanelEl;
+    buildAdvancedUI(outlinerPanelEl, propertiesPanelEl);
     shaderSecEl = section('カスタムシェーダー');
     buildShaderUI(shaderSecEl);
-    right.appendChild(shaderSecEl);
+    propertiesPanelEl.appendChild(shaderSecEl);
 
     // 書き出し
     const expSec = section('書き出し');
@@ -1516,6 +2090,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
 
     wrap.appendChild(left); wrap.appendChild(right);
     panel.appendChild(wrap);
+    panel.appendChild(editorShellEl);
     built = true;
     if (S.uiMode === 'advanced') S.mode = '3d'; // ボーン編集は3Dで開く
     syncMode(); syncCrop(); syncModel(); syncFrame(); syncUiMode(); rebuildBoneList();
@@ -1641,12 +2216,14 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     if (S.mode === '2d') {
       render2D(canvas2d.getContext('2d'), canvas2d.width);
       compositePost(canvasPost.getContext('2d'), canvasPost.width, canvas2d);
+      drawEditorOverlay();
       if (S.shaderOn && /uTime/.test(S.shaderCode)) requestRender(); // 時間依存シェーダーは回す
     } else {
       if (!gl) initGL(canvas3d);
       if (S.spin) S.yaw += 0.008;
       render3D(canvas3d, canvas3d.width, t);
       compositePost(canvasPost.getContext('2d'), canvasPost.width, canvas3d);
+      drawEditorOverlay();
       // 3Dは無駄に回し続けるｗ
       requestRender();
     }
@@ -1667,6 +2244,9 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
       const cw = $('canvas-wrap'); if (cw) cw.style.display = '';
     },
     frame() {},
-    _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, loadDefaultSkin, DEFAULT_SKIN_DATA_URL, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry, GAMEBOY_PALETTE, gameboyQuantize, drawFrame, compositePost , modelKey, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, setBoneVisible, resetBones, validateShaderCode, compileShaderProgram, SHADER_PRESETS, M },
+    _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, loadDefaultSkin, DEFAULT_SKIN_DATA_URL, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry, GAMEBOY_PALETTE, gameboyQuantize, drawFrame, compositePost, modelKey,
+      computeBoneWorldMatrices, selectedBoneGeometry, projectEditorPoint,
+      editorGizmo, editorGizmoHit, gizmoDragDelta, applyEditorGizmoDrag,
+      pickBoneAt, selectedRootBoneNames, setEditorView: (v) => { editorView = v; }, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, setBoneVisible, resetBones, validateShaderCode, compileShaderProgram, SHADER_PRESETS, M },
   };
 })();
