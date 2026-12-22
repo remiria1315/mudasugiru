@@ -83,6 +83,8 @@
     poseHead: 0, poseBody: 0, poseArmR: -0.15, poseArmL: 0.15, poseLeg: 0,
     glow: 0.55, chroma: 0.35, vignette: 0.45, rim: 0.7,
     spin: false, particles: true, // 自動回転は既定OFF（勝手に回るな）
+    gb: false, gbDither: true, gbRes: 144, // GBモード: 4階調緑+ドット絵化
+    frame: 'none', frameColor: '#0f380f', frameWidth: 4, // none|simple|gb|circle|round, 太さは%
     exportSize: 1024,
   };
   let active = false, built = false, raf = 0;
@@ -214,6 +216,82 @@
         ox + (dx - grow) * unit, oy + (dy - grow) * unit,
         (dw + grow * 2) * unit, (dh + grow * 2) * unit);
     }
+  }
+
+  /* ---------- GBモード + フレーム（2D/3D共通の後処理） ---------- */
+  // 初代GB風4階調パレット（濃い→薄い）
+  const GB_PALETTE = [[15,56,15],[48,98,48],[139,172,15],[155,188,15]];
+  const BAYER4 = [0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5];
+  // ImageData相当 {data,w,h} を輝度4階調へ量子化。透明ピクセルは透明のまま。
+  function gbQuantize(img, dither) {
+    const { data, width: w, height: h } = img;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (data[i + 3] < 8) { data[i + 3] = 0; continue; }
+      let lum = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
+      if (dither) lum += ((BAYER4[(y % 4) * 4 + (x % 4)] + 0.5) / 16 - 0.5) / 3;
+      const idx = Math.max(0, Math.min(3, Math.floor(lum * 4)));
+      const [r, g, b] = GB_PALETTE[idx];
+      data[i] = r; data[i + 1] = g; data[i + 2] = b;
+    }
+    return img;
+  }
+  let gbTmp = null;
+  // ベース画像を ctx(size×size) へ合成: GB量子化+ドット絵化 → フレーム
+  function compositePost(ctx, size, src) {
+    ctx.clearRect(0, 0, size, size);
+    ctx.imageSmoothingEnabled = false;
+    if (S.gb) {
+      const res = Math.max(32, Math.min(512, Math.round(S.gbRes)));
+      if (!gbTmp) gbTmp = document.createElement('canvas');
+      gbTmp.width = res; gbTmp.height = res;
+      const tx = gbTmp.getContext('2d', { willReadFrequently: true });
+      tx.clearRect(0, 0, res, res);
+      tx.imageSmoothingEnabled = true; // 縮小時は平均化してから量子化
+      tx.drawImage(src, 0, 0, res, res);
+      const img = tx.getImageData(0, 0, res, res);
+      tx.putImageData(gbQuantize(img, S.gbDither), 0, 0);
+      ctx.drawImage(gbTmp, 0, 0, size, size);
+    } else {
+      ctx.drawImage(src, 0, 0, size, size);
+    }
+    drawFrame(ctx, size);
+  }
+  function drawFrame(ctx, size) {
+    if (S.frame === 'none') return;
+    const t = Math.max(1, size * S.frameWidth / 100); // 太さ(px)
+    ctx.save();
+    if (S.frame === 'circle' || S.frame === 'round') {
+      // 枠の外側を透明に切り抜く
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.beginPath();
+      if (S.frame === 'circle') ctx.arc(size/2, size/2, size/2, 0, Math.PI*2);
+      else ctx.roundRect(0, 0, size, size, size * 0.14);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = S.frameColor; ctx.lineWidth = t;
+      ctx.beginPath();
+      if (S.frame === 'circle') ctx.arc(size/2, size/2, size/2 - t/2, 0, Math.PI*2);
+      else ctx.roundRect(t/2, t/2, size - t, size - t, size * 0.14 - t/2);
+      ctx.stroke();
+    } else if (S.frame === 'gb') {
+      // GB風: 濃緑の太枠 + 薄緑の内帯 + 四隅のネジ風ドット
+      const hex = (c) => '#' + c.map(v => v.toString(16).padStart(2,'0')).join('');
+      ctx.strokeStyle = hex(GB_PALETTE[0]); ctx.lineWidth = t;
+      ctx.strokeRect(t/2, t/2, size - t, size - t);
+      ctx.strokeStyle = hex(GB_PALETTE[3]); ctx.lineWidth = Math.max(1, t * 0.35);
+      const inset = t + Math.max(1, t * 0.35) / 2;
+      ctx.strokeRect(inset, inset, size - inset*2, size - inset*2);
+      ctx.fillStyle = hex(GB_PALETTE[2]);
+      const r = Math.max(1.5, t * 0.22), m = t / 2;
+      for (const [cx, cy] of [[m,m],[size-m,m],[m,size-m],[size-m,size-m]]) {
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fill();
+      }
+    } else { // simple
+      ctx.strokeStyle = S.frameColor; ctx.lineWidth = t;
+      ctx.strokeRect(t/2, t/2, size - t, size - t);
+    }
+    ctx.restore();
   }
 
   /* ---------- 3D (WebGL) ---------- */
@@ -785,7 +863,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
       setStatus(`モデル: ${parsed.name}（${parsed.bones.length} bone / ${parsed.cubeCount} cube）`);
     }).catch(() => setStatus('geo.jsonを読み込めませんでした'));
   }
-  let canvas2d, canvas3d, statusEl, modeBtns = {}, syncers = [];
+  let canvas2d, canvas3d, canvasPost, statusEl, modeBtns = {}, syncers = [];
   function buildUI() {
     const panel = $('pfp-panel');
     panel.innerHTML = '';
@@ -811,7 +889,8 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     const stage = el(`<div style="position:relative;width:min(480px,92vw);aspect-ratio:1;border-radius:18px;overflow:hidden;border:1px solid var(--pfp-stage-border);background:repeating-conic-gradient(var(--pfp-checker-a) 0% 25%, var(--pfp-checker-b) 0% 50%) 0 0/24px 24px;touch-action:none;cursor:grab;"></div>`);
     canvas2d = el(`<canvas width="512" height="512" style="width:100%;height:100%;display:block;image-rendering:pixelated;"></canvas>`);
     canvas3d = el(`<canvas width="512" height="512" style="width:100%;height:100%;display:none;"></canvas>`);
-    stage.appendChild(canvas2d); stage.appendChild(canvas3d);
+    canvasPost = el(`<canvas width="512" height="512" style="position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated;pointer-events:none;"></canvas>`);
+    stage.appendChild(canvas2d); stage.appendChild(canvas3d); stage.appendChild(canvasPost);
     left.appendChild(stage);
     statusEl = el(`<div style="font-size:12px;color:var(--pfp-label);min-height:16px;text-align:center;"></div>`);
     left.appendChild(statusEl);
@@ -914,6 +993,33 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     compSec.appendChild(bgRow);
     right.appendChild(compSec);
 
+    // GBモード・フレーム（2D/3D共通）
+    const gbSec = section('GBモード・フレーム');
+    const gbRow = el(`<div style="display:flex;gap:14px;font-size:12px;color:var(--pfp-label);flex-wrap:wrap;">
+      <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" style="accent-color:#306230;"> GBモード</label>
+      <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" checked style="accent-color:#306230;"> ディザ</label></div>`);
+    const [gbCb, ditherCb] = gbRow.querySelectorAll('input');
+    gbCb.addEventListener('change', () => { S.gb = gbCb.checked; requestRender(); });
+    ditherCb.addEventListener('change', () => { S.gbDither = ditherCb.checked; requestRender(); });
+    gbSec.appendChild(gbRow);
+    addSlider(gbSec, 'ドットの粗さ', 48, 256, 4, () => S.gbRes, v => S.gbRes = v, v => v.toFixed(0) + 'px');
+    const frameRow = el(`<div style="display:flex;gap:6px;flex-wrap:wrap;"></div>`);
+    [['none','なし'],['simple','シンプル'],['gb','GB風'],['circle','円形'],['round','角丸']].forEach(([v, label]) => {
+      const b = el(`<button type="button" class="${btnCls} pfp-btn">${label}</button>`);
+      b.dataset.frame = v;
+      b.addEventListener('click', () => { S.frame = v; syncFrame(); requestRender(); });
+      frameRow.appendChild(b);
+    });
+    gbSec.appendChild(frameRow);
+    const frameColRow = el(`<div style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--pfp-label);">
+      <label>枠の色 <input type="color" value="${S.frameColor}" style="vertical-align:middle;"></label>
+      <span style="font-size:11px;color:var(--pfp-hint);">GB風は色固定。円形/角丸は外側が透明に</span></div>`);
+    const fc = frameColRow.querySelector('input[type=color]');
+    fc.addEventListener('input', () => { S.frameColor = fc.value; requestRender(); });
+    gbSec.appendChild(frameColRow);
+    addSlider(gbSec, '枠の太さ', 0.5, 12, 0.5, () => S.frameWidth, v => S.frameWidth = v, v => v.toFixed(1) + '%');
+    right.appendChild(gbSec);
+
     // 3D専用
     const sec3d = section('無駄に使う設定ｗ (3D)');
     sec3d.id = 'pfp-sec3d';
@@ -952,13 +1058,18 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     wrap.appendChild(left); wrap.appendChild(right);
     panel.appendChild(wrap);
     built = true;
-    syncMode(); syncCrop(); syncModel();
+    syncMode(); syncCrop(); syncModel(); syncFrame();
   }
   function syncCrop() {
     document.querySelectorAll('[data-crop]').forEach(b => {
       b.className = btnCls + (b.dataset.crop === S.crop
         ? ' pfp-on-green'
         : ' pfp-btn');
+    });
+  }
+  function syncFrame() {
+    document.querySelectorAll('[data-frame]').forEach(b => {
+      b.className = btnCls + (b.dataset.frame === S.frame ? ' pfp-on-green' : ' pfp-btn');
     });
   }
   function syncMode() {
@@ -1040,16 +1151,19 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
       setStatus(`${size}×${size} で書き出しました`);
     }, 'image/png');
+    const out = document.createElement('canvas'); out.width = size; out.height = size;
     if (S.mode === '2d') {
       const c = document.createElement('canvas'); c.width = size; c.height = size;
       render2D(c.getContext('2d'), size);
-      done(c);
+      compositePost(out.getContext('2d'), size, c);
+      done(out);
     } else {
       if (!gl && !initGL(canvas3d)) { setStatus('WebGLが使えません'); return; }
       const prev = canvas3d.width;
       canvas3d.width = size; canvas3d.height = size;
       render3D(canvas3d, size, performance.now());
-      done(canvas3d);
+      compositePost(out.getContext('2d'), size, canvas3d);
+      done(out);
       canvas3d.width = prev; canvas3d.height = prev;
       requestRender();
     }
@@ -1066,10 +1180,12 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     if (!active) return;
     if (S.mode === '2d') {
       render2D(canvas2d.getContext('2d'), canvas2d.width);
+      compositePost(canvasPost.getContext('2d'), canvasPost.width, canvas2d);
     } else {
       if (!gl) initGL(canvas3d);
       if (S.spin) S.yaw += 0.008;
       render3D(canvas3d, canvas3d.width, t);
+      compositePost(canvasPost.getContext('2d'), canvasPost.width, canvas3d);
       // 3Dは無駄に回し続けるｗ
       requestRender();
     }
@@ -1090,6 +1206,6 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
       const cw = $('canvas-wrap'); if (cw) cw.style.display = '';
     },
     frame() {},
-    _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, loadDefaultSkin, DEFAULT_SKIN_DATA_URL, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry },
+    _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, loadDefaultSkin, DEFAULT_SKIN_DATA_URL, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry, GB_PALETTE, gbQuantize, drawFrame, compositePost },
   };
 })();
