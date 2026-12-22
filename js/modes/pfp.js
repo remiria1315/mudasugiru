@@ -1159,11 +1159,11 @@
       gl.uniformMatrix4fv(gl.getUniformLocation(glProg, 'uMVP'), false, M.mul(vp, model));
       gl.uniform3fv(gl.getUniformLocation(glProg, 'uCam'), cam);
       if (S.backfaceCulling) {
-        // マイナス拡縮（鏡映）で巻き方向が反転するので行列式の符号で合わせる
-        const det = model[0] * (model[5] * model[10] - model[6] * model[9])
-          - model[4] * (model[1] * model[10] - model[2] * model[9])
-          + model[8] * (model[1] * model[6] - model[2] * model[5]);
-        gl.frontFace(det < 0 ? gl.CW : gl.CCW);
+        // frontFaceはbaseのz反転分だけ補正して固定する。
+        // マイナス拡縮の行列式で合わせ直すと裏表反転が打ち消されてしまう。
+        // 固定すればマイナス拡縮+カリングONで裏面だけが残り、
+        // 裏返し（アウトライン風）の見た目になる。カリングOFFは通常描画。
+        gl.frontFace(gl.CW);
       }
       gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_SHORT, 0);
     }
