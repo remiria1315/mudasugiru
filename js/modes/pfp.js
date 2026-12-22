@@ -71,7 +71,7 @@
   const S = {
     mode: '2d',            // '2d' 無駄に使わない / '3d' 無駄に使う
     skin: null,            // HTMLCanvasElement 64x64 正規化済み
-    skinName: 'サンプル',
+    skinName: 'Steve（デフォルト）',
     slim: false,
     model: 'steve',        // steve | alex | custom | upload（既定Steve）
     uploadedGeo: null,     // {name, bones, texW, texH}
@@ -88,36 +88,37 @@
   let active = false, built = false, raf = 0;
   const $ = (id) => document.getElementById(id);
 
-  /* ---------- サンプルスキン（自前生成のスティーブ風） ---------- */
-  function makeSampleSkin() {
-    const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-    const x = c.getContext('2d');
-    const fill = (u, v, w, h, col) => { x.fillStyle = col; x.fillRect(u, v, w, h); };
-    const box = (u, v, w, h, d, cols) => {
-      fill(u + d, v, w, d, cols.top || cols.front);
-      fill(u + d + w, v, w, d, cols.bottom || cols.front);
-      fill(u, v + d, d, h, cols.side || cols.front);
-      fill(u + d, v + d, w, h, cols.front);
-      fill(u + d + w, v + d, d, h, cols.side || cols.front);
-      fill(u + d + w + d, v + d, w, h, cols.back || cols.front);
+  /* ---------- デフォルトスキン（Mojang bedrock-samples の steve.png 64x64） ----------
+     出典: https://github.com/Mojang/bedrock-samples/blob/main/resource_pack/textures/entity/steve.png
+     ホットリンク/CORS/Mixed Content回避のため data URL で埋め込み（PNG 1379 bytes） */
+  const DEFAULT_SKIN_DATA_URL = 'data:image/png;base64,' +
+    'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAABGdBTUEAALGPC/xhBQAAAAFzUkdCAK7OHOkAAAUNSURBVHja7Zrb' +
+    'SxRRHMf3sbQsoyi0+5ZtWmyWPWiUld2MKDKKyjCxKPOCsHSBIrILlQXVk1BYQRBIFD10ewh77Mn/6dd8z+xv+s3hnBn3os6uc+DL' +
+    'HM/8ztn5fs5lz3omkQhJ9asWErRhxTySeWjN4kq6cTgdqESpJzacXrNISQKAYLJv7zZ6fKrJu0JlBYDN19VUWAEkk0mfUFYWALj3' +
+    '9WnAZWUPQJrFCIDkdJgTAEzmwwB0pOrKBwAb37xygcpj9dcBmFQ2ANi4FI+Mkv8aTNVWEARTm2orldntycW0da2r9NqF1LDaXQdS' +
+    'KyvVQohYlAEAx6EO6qIN3Od2w/YRkQIAbVldpYzA4I4N1erKwt/765dQa/0yFQcgHIM6KON2JICgfcSsA1APvcLtNde4Y6wWPV3h' +
+    'gfg5MkATLzL0d3SYJp5nnPx1+nzzPDVtXKJiEIs6DVl4CoLTJtoO20dEYwTUOEN5VZXbq7XuVEA+vb6aPt29Qt8fDarrl+FBGstc' +
+    'oN8jGRq7dkwJMYhFHdRFHm2hTfwdto+IzBRwp8ECSi6fT0/OttDYpYPUklqqzCN17B6hH3euKvPIIwEKYhCLOqiLNmSbYfuI6ABw' +
+    'eswdttX0qKORRi/uo6fnmx1zh+jbnR769SDjfb39eTpAH/oO07Cz50cMYlEHddEG975cBG37iEisAXhQDNuetjS97TtBby4d8H7Q' +
+    'vOpqcwzupVv7d/r0smsP3T/VrGIQizqoizbUFMhOh7B9xKwD4F9vbHrs6hHVo8/O7aLrR9I0dHALDbbVK7PQ7eM76OHpXUrIIwax' +
+    '73vbVd03l4+612x7DFLfRzC4yO0LzrRPklQqlfIptIHJSfumyLmX6O4OVlgaH3fbgZw8puTJxo3eNRIAbFvjogBg81nNbQDOCJDm' +
+    '1WfMtSlQMIBtqQxBdes61fVQy0ef5D39fkvjCCXu3fuvzk5KvH5NiXfv1IKJr0pePFGmJOMhlMEU6+tXV/y3LZ5j9PtcnzUVADCY' +
+    'DwBIfWhvryvk+cGzEDzz/EAyHpKmpbgdGcsGuQ4D1e/nA8BmMBSA6QH5IfGAGBHSpIyHTOZlGybAMmbWAWDY8wMgLz+cAcgyWzzH' +
+    'waDM6wblaJqpESBjMO+lPCMsPLw0zXkul7EMQDct6mNTxnribL7w+0MKZTJGv58XADYnR4AVgDQDGBKAyZgExlPAVCc71E0ARoc6' +
+    'PYNcXlQAOa8BOgDZ+3LFlgDkGqCZlkCkOR0AriYAqjwbM+WvwbwB6HMwDID+LWCKtQDQe1gHYJoiRQEQdD9wEdK/AXQApkVLkzRn' +
+    'AxC0RoQCaG1tJSgMAMf19/f75BnijQj3nt77NgAy3rAeSHOmOS4ByCnA1ykDsBkMuy+nCK46QG/HKADoGy9vQeVp4ogXYRsANmka' +
+    'IbMGwDSCfBAcY6FbaydGluk97FsAHZnWiJwAxClOcYpTnOIUpzjFKU5xilOc4hSnOBWaCj5cLfbhZ8kB0M7/5x4AOQKm4wWIUpsC' +
+    'kQeQ6/sF/N9e37mClPxXuul9glwPP6MCwHbfevrLIGwnSaUEIOh+4EmR6Xi87AEU+/x/JgAU8n7BtJ//zxQA01FXLgDCjr4iDaCQ' +
+    'KaADkMdaOgD5fsCUz/+jAsA2RfTDTfn2h376m9fx90wByPf9An2ImwAU9ALEdKdC3y8wne/bAJimSGQA5Hu8burhoJegyhKAbyEU' +
+    'C5z+Csx0APgH+QeX11rs170AAAAASUVORK5CYII=';
+  function loadDefaultSkin(force) {
+    const img = new Image();
+    img.onload = () => {
+      // 読み込み中にユーザーが別スキンを選んでいたら上書きしない
+      if (!force && S.skin) return;
+      setSkin(normalizeSkin(img), 'Steve（デフォルト）');
     };
-    const skin = '#c68642', hair = '#3b2a1a', shirt = '#00aaaa', pants = '#3b4cc0', shoe = '#6b6b6b';
-    box(0, 0, 8, 8, 8, { front: skin, side: skin, back: hair, top: hair, bottom: skin });
-    // 顔: 目・鼻・口
-    fill(8, 8, 8, 2, hair);
-    fill(9, 11, 1, 1, '#ffffff'); fill(10, 11, 1, 1, '#4636c9');
-    fill(13, 11, 1, 1, '#ffffff'); fill(14, 11, 1, 1, '#4636c9');
-    fill(11, 12, 2, 1, '#a86a32'); fill(11, 14, 2, 1, '#7c4a21');
-    box(32, 0, 8, 8, 8, { front: 'rgba(0,0,0,0)', side: 'rgba(0,0,0,0)', back: hair, top: hair, bottom: 'rgba(0,0,0,0)' });
-    fill(40, 8, 8, 1, hair);
-    box(16, 16, 8, 12, 4, { front: shirt, side: shirt, back: shirt, top: shirt, bottom: shirt });
-    box(40, 16, 4, 12, 4, { front: skin, side: skin, back: skin, top: shirt, bottom: skin });
-    fill(44, 20, 4, 4, shirt); fill(40, 20, 4, 4, shirt); fill(48, 20, 4, 4, shirt); fill(52, 20, 4, 4, shirt);
-    box(32, 48, 4, 12, 4, { front: skin, side: skin, back: skin, top: shirt, bottom: skin });
-    fill(36, 52, 4, 4, shirt); fill(32, 52, 4, 4, shirt); fill(40, 52, 4, 4, shirt); fill(44, 52, 4, 4, shirt);
-    const leg = (u, v) => { box(u, v, 4, 12, 4, { front: pants, side: pants, back: pants, top: pants, bottom: shoe }); fill(u + 4, v + 14, 4, 2, shoe); };
-    leg(0, 16); leg(16, 48);
-    return c;
+    img.src = DEFAULT_SKIN_DATA_URL;
   }
 
   /* 64x32レガシー → 64x64へ正規化（左腕/左脚は右の鏡映） */
@@ -846,11 +847,11 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     const fileRow = el(`<div style="display:flex;gap:8px;flex-wrap:wrap;">
       <label class="${btnCls} pfp-btn" style="display:inline-block;">PNGを選ぶ
         <input type="file" accept="image/png,image/*" style="display:none;"></label>
-      <button type="button" class="${btnCls} pfp-btn">サンプルに戻す</button></div>`);
+      <button type="button" class="${btnCls} pfp-btn">デフォルトに戻す</button></div>`);
     fileRow.querySelector('input[type=file]').addEventListener('change', (e) => {
       if (e.target.files[0]) loadSkinFile(e.target.files[0]);
     });
-    fileRow.querySelector('button').addEventListener('click', () => setSkin(makeSampleSkin(), 'サンプル'));
+    fileRow.querySelector('button').addEventListener('click', () => loadDefaultSkin(true));
     skinSec.appendChild(fileRow);
     const userRow = el(`<div style="display:flex;gap:8px;">
       <select style="border-radius:8px;padding:5px;">
@@ -1078,7 +1079,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     id: 'pfp',
     enter() {
       active = true;
-      if (!built) { restoreModel(); buildUI(); if (!S.skin) setSkin(makeSampleSkin(), 'サンプル'); }
+      if (!built) { restoreModel(); buildUI(); if (!S.skin) loadDefaultSkin(true); }
       $('pfp-panel').classList.remove('hidden');
       const cw = $('canvas-wrap'); if (cw) cw.style.display = 'none';
       requestRender();
@@ -1089,6 +1090,6 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
       const cw = $('canvas-wrap'); if (cw) cw.style.display = '';
     },
     frame() {},
-    _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, makeSampleSkin, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry },
+    _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, loadDefaultSkin, DEFAULT_SKIN_DATA_URL, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry },
   };
 })();
