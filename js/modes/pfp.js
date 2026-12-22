@@ -68,7 +68,7 @@
   }
 
   /* ---------- 状態 ---------- */
-  const S = {
+  function defaultPfpState() { return {
     mode: '2d',            // '2d' 無駄に使わない / '3d' 無駄に使う
     skin: null,            // HTMLCanvasElement 64x64 正規化済み
     skinName: 'Steve（デフォルト）',
@@ -99,7 +99,9 @@
     editorGrid: true,      // 上級モードの床グリッド表示
     backfaceCulling: false, // 裏面カリング（既定OFF=従来通り両面描画）
     shaderPreset: 'none', shaderCode: '', shaderOn: false, shaderError: '',
-  };
+    uploadedGeoJson: null, // アップロードgeoの元JSON（.pfpp書き出し用）
+  }; }
+  const S = defaultPfpState();
   let active = false, built = false, raf = 0;
   const $ = (id) => document.getElementById(id);
 
@@ -126,12 +128,13 @@
     'kQeQ6/sF/N9e37mClPxXuul9glwPP6MCwHbfevrLIGwnSaUEIOh+4EmR6Xi87AEU+/x/JgAU8n7BtJ//zxQA01FXLgDCjr4iDaCQ' +
     'KaADkMdaOgD5fsCUz/+jAsA2RfTDTfn2h376m9fx90wByPf9An2ImwAU9ALEdKdC3y8wne/bAJimSGQA5Hu8burhoJegyhKAbyEU' +
     'C5z+Csx0APgH+QeX11rs170AAAAASUVORK5CYII=';
-  function loadDefaultSkin(force) {
+  function loadDefaultSkin(force, onDone) {
     const img = new Image();
     img.onload = () => {
       // 読み込み中にユーザーが別スキンを選んでいたら上書きしない
       if (!force && S.skin) return;
       setSkin(normalizeSkin(img), 'Steve（デフォルト）');
+      if (onDone) onDone();
     };
     img.src = DEFAULT_SKIN_DATA_URL;
   }
@@ -654,9 +657,7 @@
   /* ---------- 上級モード: ボーン編集 ----------
      ボーンごとに 移動t / 回転r(度) / 拡縮s / 表示visible を上書きする。
      変換は pivot 基準: T(pivot+t) * R(geo回転+ポーズ+編集回転) * S * T(-pivot)
-     編集はモデル別（アップロードgeoは名前別）に localStorage へ保存。 */
-  const BONE_EDITS_KEY = 'pfpBoneEdits', UI_MODE_KEY = 'pfpUiMode', SHADER_KEY = 'pfpCustomShader';
-  const EDITOR_PREFS_KEY = 'pfpEditorPrefs';
+     編集はモデル別（アップロードgeoは名前別）。自動保存はしない（.pfppで明示保存）。 */
   function modelKey() {
     return (S.model === 'upload' && S.uploadedGeo) ? 'upload:' + S.uploadedGeo.name : S.model;
   }
@@ -670,9 +671,6 @@
   }
   function isBoneEdited(e) {
     return !!e && (!e.visible || e.t.some(v => v) || e.r.some(v => v) || e.s.some(v => v !== 1));
-  }
-  function persistBoneEdits() {
-    try { localStorage.setItem(BONE_EDITS_KEY, JSON.stringify(S.boneEdits)); } catch (e) {}
   }
   /* ---------- 上級モード: Undo/Redo（ボーン編集履歴） ----------
      モデル別の編集スナップショットを積む。ギズモ/スライダーのドラッグは
@@ -717,7 +715,6 @@
   }
   function restoreBoneEdits(mk, snap) {
     S.boneEdits[mk] = JSON.parse(JSON.stringify(snap));
-    persistBoneEdits();
     syncBoneEditor();
     requestRender();
     syncHistoryButtons();
@@ -738,52 +735,12 @@
     restoreBoneEdits(entry.mk, entry.after);
     return true;
   }
-  function restoreAdvanced() {
-    try {
-      const u = localStorage.getItem(UI_MODE_KEY);
-      if (u === 'advanced' || u === 'simple') S.uiMode = u;
-      const b = JSON.parse(localStorage.getItem(BONE_EDITS_KEY) || '{}');
-      if (b && typeof b === 'object') S.boneEdits = b;
-      // geo回転の符号規約修正（eulerMat）に合わせ、旧規約で保存された
-      // ボーン編集回転の X/Z 符号を反転して見た目を維持する（一度だけ）
-      if (localStorage.getItem('pfpBoneEditRotVer') !== '2') {
-        for (const edits of Object.values(S.boneEdits))
-          for (const e of Object.values(edits || {}))
-            if (e && Array.isArray(e.r)) { e.r[0] = -e.r[0]; e.r[2] = -e.r[2]; }
-        localStorage.setItem('pfpBoneEditRotVer', '2');
-        persistBoneEdits();
-      }
-      const ep = JSON.parse(localStorage.getItem(EDITOR_PREFS_KEY) || 'null');
-      if (ep) {
-        if (['move', 'rotate', 'scale'].includes(ep.tool)) S.editorTool = ep.tool;
-        if (typeof ep.grid === 'boolean') S.editorGrid = ep.grid;
-        if (ep.camView === 'editor' || ep.camView === 'shot') S.camView = ep.camView;
-        if (ep.editorCam) S.editorCam = sanitizeCam(ep.editorCam);
-        if (ep.shotCam) S.shotCam = sanitizeCam(ep.shotCam);
-        if (typeof ep.shotGuides === 'boolean') S.shotGuides = ep.shotGuides;
-        if (typeof ep.backfaceCulling === 'boolean') S.backfaceCulling = ep.backfaceCulling;
-      }
-      const sh = JSON.parse(localStorage.getItem(SHADER_KEY) || 'null');
-      if (sh) {
-        S.shaderPreset = sh.preset || 'none';
-        S.shaderCode = sh.code || '';
-        S.shaderOn = !!sh.on && S.shaderPreset !== 'none' && !!S.shaderCode;
-      }
-    } catch (e) {}
-  }
-  function persistEditorPrefs() {
-    try {
-      localStorage.setItem(EDITOR_PREFS_KEY, JSON.stringify(
-        { tool: S.editorTool, grid: S.editorGrid, camView: S.camView,
-          editorCam: S.editorCam, shotCam: S.shotCam, shotGuides: S.shotGuides,
-          backfaceCulling: S.backfaceCulling }));
-    } catch (e) {}
-  }
-  function persistShader() {
-    try {
-      localStorage.setItem(SHADER_KEY, JSON.stringify(
-        { preset: S.shaderPreset, code: S.shaderCode, on: S.shaderOn }));
-    } catch (e) {}
+  /* 自動保存は廃止。旧バージョンが localStorage に残したPFP設定は
+     読み込まずに消す（毎回デフォルトで開く。保存は .pfpp で明示的に）。 */
+  const LEGACY_PFP_STORAGE_KEYS = ['pfpBoneEdits', 'pfpUiMode', 'pfpCustomShader',
+    'pfpEditorPrefs', 'pfpModel', 'pfpUploadedGeo', 'pfpModelDefaultVer', 'pfpBoneEditRotVer'];
+  function clearLegacyPfpStorage() {
+    try { for (const k of LEGACY_PFP_STORAGE_KEYS) localStorage.removeItem(k); } catch (e) {}
   }
   function boneLocalMat(bone, poseRot) {
     const e = getBoneEdit(bone.name, false);
@@ -830,22 +787,19 @@
         if (field === 's' && v !== 0 && Math.abs(v) < 0.01) v = Math.sign(v) * 0.01;
         if (v !== e[field][axis]) { e[field][axis] = v; changed++; }
       }
-      if (changed) persistBoneEdits();
       return changed;
     });
   }
   function setBoneVisible(names, vis) {
     withBoneHistory(() => {
       for (const n of names) getBoneEdit(n, true).visible = vis;
-      persistBoneEdits();
-    });
+      });
   }
   function resetBones(names) {
     withBoneHistory(() => {
       const all = S.boneEdits[modelKey()];
       if (all) for (const n of names) delete all[n];
-      persistBoneEdits();
-    });
+      });
   }
 
   /* ---------- 上級モード: ビューポート幾何（グリッド/選択枠/ギズモ/ピック） ----------
@@ -1028,7 +982,6 @@
           if (v !== e.t[i]) { e.t[i] = v; changed++; }
         }
       }
-      if (changed) persistBoneEdits();
       return changed;
     });
   }
@@ -1656,39 +1609,10 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
 @media (max-width:680px){#pfp-panel .pfp-editor-main{grid-template-columns:minmax(0,1fr);min-height:0;}#pfp-panel .pfp-editor-viewport{order:-1;padding:8px;}#pfp-panel .pfp-outliner{border-right:0;border-top:1px solid var(--pfp-section-border);}#pfp-panel .pfp-bone-list{min-height:180px;max-height:260px;}#pfp-panel .pfp-editor-tools{margin-left:0;}}`;
     document.head.appendChild(st);
   }
-  const MODEL_KEY = 'pfpModel', GEO_KEY = 'pfpUploadedGeo';
-  const MODEL_DEFAULT_VER_KEY = 'pfpModelDefaultVer'; // 既定モデル変更の移行フラグ
   let modelBtns = {}, geoFileRow = null, geoNameEl = null;
-  function persistModel() {
-    try { localStorage.setItem(MODEL_KEY, S.model); } catch (e) {}
-  }
-  function restoreModel() {
-    try {
-      const m = localStorage.getItem(MODEL_KEY);
-      const raw = localStorage.getItem(GEO_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw);
-        const parsed = parseGeo(saved.json, saved.name);
-        if (parsed) S.uploadedGeo = parsed;
-      }
-      if (['steve', 'alex', 'custom', 'upload'].includes(m)) {
-        S.model = (m === 'upload' && !S.uploadedGeo) ? 'steve' : m;
-      }
-      // 既定をCustom→Steveに変更（v2）。旧既定のまま保存された'custom'は
-      // 明示選択と区別できないため、一度だけSteveへ移行する。
-      // alex/upload/steveの保存値は明示選択として尊重する。
-      if (localStorage.getItem(MODEL_DEFAULT_VER_KEY) !== '2') {
-        if (!m || m === 'custom') S.model = 'steve';
-        localStorage.setItem(MODEL_DEFAULT_VER_KEY, '2');
-        persistModel();
-      }
-    } catch (e) {}
-    S.slim = S.model === 'alex';
-  }
   function setModel(m) {
     S.model = m;
     S.slim = m === 'alex';
-    persistModel();
     syncModel();
     rebuildBoneList(); // 上級モードのボーン一覧を新しいgeoに合わせる
     requestRender();
@@ -1709,9 +1633,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       const parsed = parseGeo(json, file.name);
       if (!parsed) { setStatus('bones/cubesが見つからないgeoでした'); return; }
       S.uploadedGeo = parsed;
-      try {
-        if (text.length < 500000) localStorage.setItem(GEO_KEY, JSON.stringify({ name: file.name, json }));
-      } catch (e) {}
+      S.uploadedGeoJson = json; // .pfppへそのまま入れる（自動保存はしない）
       setModel('upload');
       setStatus(`モデル: ${parsed.name}（${parsed.bones.length} bone / ${parsed.cubeCount} cube）`);
     }).catch(() => setStatus('geo.jsonを読み込めませんでした'));
@@ -1733,9 +1655,13 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     shaderErrEl.textContent = S.shaderError ? ('⚠ ' + S.shaderError) : '';
     shaderErrEl.style.display = S.shaderError ? 'block' : 'none';
   }
+  function syncShaderUI() {
+    if (shaderPresetSel) shaderPresetSel.value = S.shaderPreset;
+    if (shaderTextEl) shaderTextEl.value = S.shaderCode || SHADER_PRESETS.custom;
+    syncShaderError();
+  }
   function setUiMode(m) {
     S.uiMode = m;
-    try { localStorage.setItem(UI_MODE_KEY, m); } catch (e) {}
     if (m === 'advanced' && S.mode !== '3d') { S.mode = '3d'; syncMode(); } // ボーン編集は3Dで
     syncUiMode();
     requestRender();
@@ -1751,7 +1677,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     if (!['move', 'rotate', 'scale'].includes(tool)) return;
     panTool = false; // 他のツールへ切り替えたらカメラ移動ツールは解除
     S.editorTool = tool;
-    persistEditorPrefs();
+    
     syncEditorChrome();
     requestRender();
   }
@@ -1921,7 +1847,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     properties.appendChild(el(`<div class="pfp-panel-title">プロパティ</div>`));
     boneSelInfoEl = el(`<div style="font-size:11px;color:var(--pfp-label);word-break:break-all;"></div>`);
     properties.appendChild(boneSelInfoEl);
-    properties.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">移動・回転・拡縮はスライダー、数値、ビューポートのギズモで編集できます。複数選択時は変化分が全員に足されます（親子同時選択では親だけに適用され子は追従）。Ctrl+Zで元に戻す / Ctrl+Yでやり直し。編集はモデル別に保存されます（2D正面には未反映）。</div>`));
+    properties.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">移動・回転・拡縮はスライダー、数値、ビューポートのギズモで編集できます。複数選択時は変化分が全員に足されます（親子同時選択では親だけに適用され子は追従）。Ctrl+Zで元に戻す / Ctrl+Yでやり直し。編集は自動保存されません（.pfppで保存。2D正面には未反映）。</div>`));
     const visRow = el(`<label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--pfp-label);">
       <input type="checkbox" checked style="accent-color:#22c55e;"> 表示する（選択中すべて。親を消すと子も消えます）</label>`);
     boneVisCb = visRow.querySelector('input');
@@ -2004,23 +1930,23 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
         shaderTextEl.value = S.shaderCode;
         S.shaderOn = tryCompileShader(S.shaderCode);
       }
-      persistShader(); requestRender();
+      requestRender();
     });
     applyBtn.addEventListener('click', () => {
       S.shaderCode = shaderTextEl.value;
       S.shaderPreset = 'custom'; shaderPresetSel.value = 'custom';
       S.shaderOn = tryCompileShader(S.shaderCode); // 失敗時はエラー表示+無効（旧描画維持）
-      persistShader(); requestRender();
+      requestRender();
     });
     offBtn.addEventListener('click', () => {
       S.shaderOn = false; S.shaderPreset = 'none'; shaderPresetSel.value = 'none';
       S.shaderError = ''; syncShaderError();
-      persistShader(); requestRender();
+      requestRender();
     });
     sec.appendChild(row); sec.appendChild(shaderTextEl); sec.appendChild(shaderErrEl);
     syncShaderError();
   }
-  let canvas2d, canvas3d, canvasPost, canvasOverlay, statusEl, modeBtns = {}, syncers = [];
+  let canvas2d, canvas3d, canvasPost, canvasOverlay, statusEl, modeBtns = {}, syncers = [], controlSyncers = [];
   function buildUI() {
     const panel = $('pfp-panel');
     panel.innerHTML = '';
@@ -2104,7 +2030,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     [['editor', '編集カメラ'], ['shot', '撮影カメラ']].forEach(([view, label]) => {
       const b = el(`<button type="button" class="${btnCls} pfp-btn pfp-tool-btn" aria-pressed="false" title="${view === 'editor' ? 'ボーン編集用の視点' : 'PNG書き出しに使う視点'}">${label}</button>`);
       b.addEventListener('click', () => {
-        S.camView = view; persistEditorPrefs(); syncEditorChrome(); requestRender();
+        S.camView = view; syncEditorChrome(); requestRender();
       });
       camViewBtns[view] = b; editorToolsEl.appendChild(b);
     });
@@ -2119,19 +2045,20 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     });
     editorGridBtn = el(`<button type="button" class="${btnCls} pfp-btn pfp-tool-btn" aria-pressed="true">グリッド</button>`);
     editorGridBtn.addEventListener('click', () => {
-      S.editorGrid = !S.editorGrid; persistEditorPrefs(); syncEditorChrome(); requestRender();
+      S.editorGrid = !S.editorGrid; syncEditorChrome(); requestRender();
     });
     editorToolsEl.appendChild(editorGridBtn);
     cullingBtn = el(`<button type="button" class="${btnCls} pfp-btn pfp-tool-btn" aria-pressed="false" title="裏面を描画しない（書き出しにも反映）。既定OFF">裏面カリング</button>`);
     cullingBtn.addEventListener('click', () => {
       S.backfaceCulling = !S.backfaceCulling;
-      persistEditorPrefs(); syncEditorChrome(); requestRender();
+      syncEditorChrome(); requestRender();
     });
     editorToolsEl.appendChild(cullingBtn);
     const mkEditorBtn = (label, fn) => {
       const b = el(`<button type="button" class="${btnCls} pfp-btn">${label}</button>`);
       b.addEventListener('click', fn); editorToolsEl.appendChild(b);
     };
+    mkEditorBtn('全リセット', () => confirmResetAll());
     mkEditorBtn('選択リセット', () => { resetBones(S.selectedBones); syncBoneEditor(); requestRender(); });
     undoBtnEl = el(`<button type="button" class="${btnCls} pfp-btn" title="Ctrl+Z" disabled>↶ 元に戻す</button>`);
     undoBtnEl.addEventListener('click', () => undoBoneEdits());
@@ -2144,7 +2071,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       const cam = activeCam();
       Object.assign(cam, defaultCam());
       if (cam === S.shotCam) { S.scale = 1; S.offX = 0; S.offY = 0; }
-      persistEditorPrefs();
+      
       syncers.forEach(f => f()); shotCamSyncers.forEach(f => f());
       syncEditorChrome(); requestRender();
     });
@@ -2189,9 +2116,9 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       if (e.code === 'Space' || e.key === ' ') {
         if (spaceHeld) e.preventDefault();
         spaceHeld = false; spaceLast = null;
-        if (spacePanned) { // 移動結果を保存
+        if (spacePanned) { // 移動結果を反映
           spacePanned = false;
-          persistEditorPrefs(); shotCamSyncers.forEach(f => f());
+          shotCamSyncers.forEach(f => f());
         }
         if (stageEl && !drag) stageEl.style.cursor = panTool ? 'grab'
           : S.uiMode === 'advanced' ? 'default' : 'grab';
@@ -2287,7 +2214,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
         drag.button !== 1 && !drag.space &&
         S.uiMode === 'advanced' && S.mode === '3d' && S.camView === 'editor';
       if (S.mode === '3d' && drag.moved >= 5) {
-        persistEditorPrefs();
+        
         shotCamSyncers.forEach(f => f());
       }
       const pt = stagePoint(e);
@@ -2317,7 +2244,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
         // 上級モードは表示中カメラの距離を変える（撮影カメラなら書き出しにも効く）
         const cam = activeCam();
         cam.dist = Math.max(8, Math.min(160, cam.dist * (e.deltaY < 0 ? 0.92 : 1.09)));
-        persistEditorPrefs(); shotCamSyncers.forEach(f => f()); syncEditorChrome();
+        shotCamSyncers.forEach(f => f()); syncEditorChrome();
       } else {
         S.scale = Math.max(0.3, Math.min(3, S.scale * (e.deltaY < 0 ? 1.08 : 0.93)));
         syncers.forEach(f => f());
@@ -2329,8 +2256,28 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       e.preventDefault();
       const f = e.dataTransfer.files && e.dataTransfer.files[0];
       if (!f) return;
-      if (/\.json$/i.test(f.name)) loadGeoFile(f); else loadSkinFile(f);
+      if (/\.pfpp$/i.test(f.name)) loadProfileFile(f);
+      else if (/\.json$/i.test(f.name)) loadGeoFile(f); else loadSkinFile(f);
     });
+
+    // プロフィール (.pfpp): 自動保存はしないので、保存/復元はこのファイルで明示的に
+    const profileSec = section('プロフィール (.pfpp)');
+    const profileRow = el(`<div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="${btnCls} pfp-on-sky">.pfppを書き出す</button>
+      <label class="${btnCls} pfp-btn" style="display:inline-block;">.pfppを読み込む
+        <input type="file" accept=".pfpp,application/json" style="display:none;"></label>
+      <button type="button" class="${btnCls} pfp-btn" style="color:#f87171;">全リセット</button></div>`);
+    const [profileExportBtn, profileResetBtn] = profileRow.querySelectorAll('button');
+    profileExportBtn.addEventListener('click', exportProfile);
+    profileResetBtn.addEventListener('click', confirmResetAll);
+    const profileFileInput = profileRow.querySelector('input[type=file]');
+    profileFileInput.addEventListener('change', (e) => {
+      if (e.target.files[0]) loadProfileFile(e.target.files[0]);
+      e.target.value = ''; // 同じファイルを続けて読み込めるように
+    });
+    profileSec.appendChild(profileRow);
+    profileSec.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">自動保存はしません。スキン・モデル（アップロードgeo含む）・ボーン編集・ポーズ・カメラ・背景/フレーム・シェーダーまで全部 .pfpp に入ります。プレビューへ .pfpp をドラッグ＆ドロップでも読み込めます。</div>`));
+    right.appendChild(profileSec);
 
     // スキン入力
     const skinSec = section('スキン');
@@ -2397,10 +2344,12 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       </select>
       <label>色1 <input type="color" value="${S.bg1}" style="vertical-align:middle;"></label>
       <label>色2 <input type="color" value="${S.bg2}" style="vertical-align:middle;"></label></div>`);
-    bgRow.querySelector('select').addEventListener('change', (e) => { S.bgType = e.target.value; requestRender(); });
+    const bgSel = bgRow.querySelector('select');
+    bgSel.addEventListener('change', (e) => { S.bgType = e.target.value; requestRender(); });
     const [c1, c2] = bgRow.querySelectorAll('input[type=color]');
     c1.addEventListener('input', () => { S.bg1 = c1.value; requestRender(); });
     c2.addEventListener('input', () => { S.bg2 = c2.value; requestRender(); });
+    controlSyncers.push(() => { bgSel.value = S.bgType; c1.value = S.bg1; c2.value = S.bg2; });
     compSec.appendChild(bgRow);
     right.appendChild(compSec);
 
@@ -2414,6 +2363,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     const greenBackColor = greenBackRow.querySelector('input[type=color]');
     greenBackCb.addEventListener('change', () => { S.greenBack = greenBackCb.checked; requestRender(); });
     greenBackColor.addEventListener('input', () => { S.greenBackColor = greenBackColor.value; requestRender(); });
+    controlSyncers.push(() => { greenBackCb.checked = S.greenBack; greenBackColor.value = S.greenBackColor; });
     effectsSec.appendChild(greenBackRow);
     const gameboyRow = el(`<div style="display:flex;gap:14px;font-size:12px;color:var(--pfp-label);flex-wrap:wrap;">
       <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" style="accent-color:#306230;"> ゲームボーイ風（4階調）</label>
@@ -2421,6 +2371,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     const [gameboyCb, ditherCb] = gameboyRow.querySelectorAll('input');
     gameboyCb.addEventListener('change', () => { S.gameboy = gameboyCb.checked; requestRender(); });
     ditherCb.addEventListener('change', () => { S.gameboyDither = ditherCb.checked; requestRender(); });
+    controlSyncers.push(() => { gameboyCb.checked = S.gameboy; ditherCb.checked = S.gameboyDither; });
     effectsSec.appendChild(gameboyRow);
     addSlider(effectsSec, 'ゲームボーイ風ドットの粗さ', 48, 256, 4, () => S.gameboyRes, v => S.gameboyRes = v, v => v.toFixed(0) + 'px');
     const frameRow = el(`<div style="display:flex;gap:6px;flex-wrap:wrap;"></div>`);
@@ -2436,6 +2387,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       <span style="font-size:11px;color:var(--pfp-hint);">ゲームボーイ風は色固定。円形/角丸は外側が透明に</span></div>`);
     const fc = frameColRow.querySelector('input[type=color]');
     fc.addEventListener('input', () => { S.frameColor = fc.value; requestRender(); });
+    controlSyncers.push(() => { fc.value = S.frameColor; });
     effectsSec.appendChild(frameColRow);
     addSlider(effectsSec, '枠の太さ', 0.5, 12, 0.5, () => S.frameWidth, v => S.frameWidth = v, v => v.toFixed(1) + '%');
     right.appendChild(effectsSec);
@@ -2443,7 +2395,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     // 3D専用
     const sec3d = section('無駄に使う設定ｗ (3D)');
     sec3d.id = 'pfp-sec3d';
-    addSlider(sec3d, '撮影FOV', 15, 90, 1, () => S.shotCam.fov, v => { S.shotCam.fov = v; persistEditorPrefs(); shotCamSyncers.forEach(f => f()); }, v => v.toFixed(0) + '°');
+    addSlider(sec3d, '撮影FOV', 15, 90, 1, () => S.shotCam.fov, v => { S.shotCam.fov = v; shotCamSyncers.forEach(f => f()); }, v => v.toFixed(0) + '°');
     addSlider(sec3d, '頭の向き', -1.2, 1.2, 0.01, () => S.poseHead, v => S.poseHead = v, v => v.toFixed(2));
     addSlider(sec3d, '体の向き', -1.2, 1.2, 0.01, () => S.poseBody, v => S.poseBody = v, v => v.toFixed(2));
     addSlider(sec3d, '右腕', -3.1, 3.1, 0.01, () => S.poseArmR, v => S.poseArmR = v, v => v.toFixed(2));
@@ -2459,6 +2411,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     const [spinCb, partCb] = togRow.querySelectorAll('input');
     spinCb.addEventListener('change', () => { S.spin = spinCb.checked; requestRender(); });
     partCb.addEventListener('change', () => { S.particles = partCb.checked; requestRender(); });
+    controlSyncers.push(() => { spinCb.checked = S.spin; partCb.checked = S.particles; });
     sec3d.appendChild(togRow);
     sec3d.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">プレビューをドラッグで撮影カメラ回転、Space押下中はクリックなしでマウス移動だけで撮影カメラ移動、ホイールクリック・Shift+ドラッグでも移動、ホイールでズーム。書き出しは撮影カメラで撮ります。</div>`));
     right.appendChild(sec3d);
@@ -2473,7 +2426,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     const addShotSlider = (...args) => {
       const r = slider(...args); shotSec.appendChild(r); shotCamSyncers.push(r._sync); return r;
     };
-    const shotSet = (fn) => (v) => { fn(v); persistEditorPrefs(); syncEditorChrome(); syncers.forEach(f => f()); };
+    const shotSet = (fn) => (v) => { fn(v); syncEditorChrome(); syncers.forEach(f => f()); };
     addShotSlider('FOV', 15, 90, 1, () => S.shotCam.fov,
       shotSet(v => S.shotCam.fov = v), v => v.toFixed(0) + '°');
     addShotSlider('距離', 12, 120, 1, () => S.shotCam.dist,
@@ -2493,21 +2446,23 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     };
     mkShotBtn('編集カメラをコピー', () => {
       S.shotCam = sanitizeCam(JSON.parse(JSON.stringify(S.editorCam)));
-      persistEditorPrefs(); shotCamSyncers.forEach(f => f());
+      shotCamSyncers.forEach(f => f());
       syncEditorChrome(); requestRender();
       setStatus('撮影カメラに編集カメラをコピーしました');
     });
     mkShotBtn('撮影カメラリセット', () => {
       S.shotCam = defaultCam();
-      persistEditorPrefs(); shotCamSyncers.forEach(f => f());
+      shotCamSyncers.forEach(f => f());
       syncEditorChrome(); requestRender();
     });
     shotSec.appendChild(shotBtnRow);
     const guidesRow = el(`<label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--pfp-label);">
       <input type="checkbox" ${S.shotGuides ? 'checked' : ''} style="accent-color:#38bdf8;"> 構図ガイド（三分割・中央・余白）</label>`);
-    guidesRow.querySelector('input').addEventListener('change', (e) => {
-      S.shotGuides = e.target.checked; persistEditorPrefs(); requestRender();
+    const guidesCb = guidesRow.querySelector('input');
+    guidesCb.addEventListener('change', (e) => {
+      S.shotGuides = e.target.checked; requestRender();
     });
+    controlSyncers.push(() => { guidesCb.checked = S.shotGuides; });
     shotSec.appendChild(guidesRow);
     propertiesPanelEl.appendChild(shotSec);
     shaderSecEl = section('カスタムシェーダー');
@@ -2521,7 +2476,9 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
         <option value="512">512×512</option><option value="1024" selected>1024×1024</option><option value="2048">2048×2048（無駄）</option>
       </select>
       <button type="button" class="${btnCls} pfp-on-green" style="flex:1;padding:9px;">PNGをダウンロード</button></div>`);
-    expRow.querySelector('select').addEventListener('change', (e) => { S.exportSize = parseInt(e.target.value, 10); });
+    const expSel = expRow.querySelector('select');
+    expSel.addEventListener('change', (e) => { S.exportSize = parseInt(e.target.value, 10); });
+    controlSyncers.push(() => { expSel.value = String(S.exportSize); });
     expRow.querySelector('button').addEventListener('click', exportPNG);
     expSec.appendChild(expRow);
     right.appendChild(expSec);
@@ -2615,6 +2572,195 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     }
   }
 
+  /* ---------- プロフィール (.pfpp) / 全リセット ----------
+     自動保存はしない。状態の保存・復元は .pfpp ファイルで明示的に行う。
+     形式: { format:'pfpp', version:1, app:'muda-pfp', exportedAt,
+             state:{...}, skin:{name,dataUrl}, uploadedGeo:{name,json}|null }
+     state はスキンcanvas/パース済みgeo以外の全設定
+     （モード・モデル・構図・背景・GB/ゲームボーイ風・フレーム・ポーズ・
+       編集/撮影カメラ・ボーン編集・選択・シェーダー・書き出しサイズ）。 */
+  const PFPP_FORMAT = 'pfpp', PFPP_VERSION = 1;
+  const PROFILE_STATE_KEYS = ['mode', 'skinName', 'model', 'bgType', 'bg1', 'bg2',
+    'crop', 'scale', 'offX', 'offY', 'camView', 'editorCam', 'shotCam', 'shotGuides',
+    'poseHead', 'poseBody', 'poseArmR', 'poseArmL', 'poseLeg',
+    'glow', 'chroma', 'vignette', 'rim', 'spin', 'particles',
+    'greenBack', 'greenBackColor', 'gameboy', 'gameboyDither', 'gameboyRes',
+    'frame', 'frameColor', 'frameWidth', 'exportSize', 'uiMode', 'boneEdits',
+    'selectedBones', 'editorTool', 'editorGrid', 'backfaceCulling',
+    'shaderPreset', 'shaderCode', 'shaderOn'];
+  function serializeProfile(skinDataUrl) {
+    const state = {};
+    for (const k of PROFILE_STATE_KEYS) state[k] = JSON.parse(JSON.stringify(S[k]));
+    let uploadedGeo = null;
+    if (S.uploadedGeo) {
+      uploadedGeo = { name: S.uploadedGeo.name,
+        json: S.uploadedGeoJson || { 'minecraft:geometry': [{
+          description: { identifier: S.uploadedGeo.name,
+            texture_width: S.uploadedGeo.texW, texture_height: S.uploadedGeo.texH },
+          bones: S.uploadedGeo.bones }] } };
+    }
+    return { format: PFPP_FORMAT, version: PFPP_VERSION, app: 'muda-pfp',
+      exportedAt: new Date().toISOString(), state,
+      skin: { name: S.skinName,
+        dataUrl: skinDataUrl || (S.skin ? S.skin.toDataURL('image/png') : DEFAULT_SKIN_DATA_URL) },
+      uploadedGeo };
+  }
+  function sanitizeBoneEdits(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    const vec = (v, field, def) => [0, 1, 2].map(i => {
+      const n = Array.isArray(v) ? Number(v[i]) : NaN;
+      const [lo, hi] = BONE_LIMITS[field];
+      return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def;
+    });
+    for (const [mk, edits] of Object.entries(raw)) {
+      if (!edits || typeof edits !== 'object') continue;
+      out[mk] = {};
+      for (const [name, e] of Object.entries(edits)) {
+        if (!e || typeof e !== 'object') continue;
+        out[mk][name] = { t: vec(e.t, 't', 0), r: vec(e.r, 'r', 0),
+          s: vec(e.s, 's', 1), visible: e.visible !== false };
+      }
+    }
+    return out;
+  }
+  function sanitizeProfileState(raw) {
+    const d = defaultPfpState(), st = {};
+    const src = (raw && typeof raw === 'object') ? raw : {};
+    const num = (v, def, lo, hi) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def;
+    };
+    const enm = (v, list, def) => list.includes(v) ? v : def;
+    const col = (v, def) => /^#[0-9a-f]{6}$/i.test(v || '') ? v : def;
+    st.mode = enm(src.mode, ['2d', '3d'], d.mode);
+    st.skinName = typeof src.skinName === 'string' && src.skinName ? src.skinName.slice(0, 200) : d.skinName;
+    st.model = enm(src.model, ['steve', 'alex', 'custom', 'upload'], d.model);
+    st.bgType = enm(src.bgType, ['gradient', 'solid', 'transparent'], d.bgType);
+    st.bg1 = col(src.bg1, d.bg1); st.bg2 = col(src.bg2, d.bg2);
+    st.crop = enm(src.crop, ['full', 'upper', 'face'], d.crop);
+    st.scale = num(src.scale, d.scale, 0.3, 3);
+    st.offX = num(src.offX, d.offX, -200, 200);
+    st.offY = num(src.offY, d.offY, -200, 200);
+    st.camView = enm(src.camView, ['editor', 'shot'], d.camView);
+    st.editorCam = sanitizeCam(src.editorCam);
+    st.shotCam = sanitizeCam(src.shotCam);
+    st.shotGuides = typeof src.shotGuides === 'boolean' ? src.shotGuides : d.shotGuides;
+    st.poseHead = num(src.poseHead, 0, -1.2, 1.2);
+    st.poseBody = num(src.poseBody, 0, -1.2, 1.2);
+    st.poseArmR = num(src.poseArmR, 0, -3.1, 3.1);
+    st.poseArmL = num(src.poseArmL, 0, -3.1, 3.1);
+    st.poseLeg = num(src.poseLeg, 0, -1, 1);
+    st.glow = num(src.glow, d.glow, 0, 2);
+    st.chroma = num(src.chroma, d.chroma, 0, 2);
+    st.vignette = num(src.vignette, d.vignette, 0, 1.5);
+    st.rim = num(src.rim, d.rim, 0, 2);
+    st.spin = !!src.spin;
+    st.particles = typeof src.particles === 'boolean' ? src.particles : d.particles;
+    st.greenBack = !!src.greenBack;
+    st.greenBackColor = col(src.greenBackColor, d.greenBackColor);
+    st.gameboy = !!src.gameboy;
+    st.gameboyDither = typeof src.gameboyDither === 'boolean' ? src.gameboyDither : d.gameboyDither;
+    st.gameboyRes = num(src.gameboyRes, d.gameboyRes, 48, 256);
+    st.frame = enm(src.frame, ['none', 'simple', 'gameboy', 'circle', 'round'], d.frame);
+    st.frameColor = col(src.frameColor, d.frameColor);
+    st.frameWidth = num(src.frameWidth, d.frameWidth, 0.5, 12);
+    st.exportSize = [512, 1024, 2048].includes(Number(src.exportSize)) ? Number(src.exportSize) : d.exportSize;
+    st.uiMode = enm(src.uiMode, ['simple', 'advanced'], d.uiMode);
+    st.boneEdits = sanitizeBoneEdits(src.boneEdits);
+    st.selectedBones = Array.isArray(src.selectedBones)
+      ? src.selectedBones.filter(n => typeof n === 'string').slice(0, 512) : [];
+    st.editorTool = enm(src.editorTool, ['move', 'rotate', 'scale'], d.editorTool);
+    st.editorGrid = typeof src.editorGrid === 'boolean' ? src.editorGrid : d.editorGrid;
+    st.backfaceCulling = !!src.backfaceCulling;
+    st.shaderPreset = enm(src.shaderPreset,
+      ['none', 'invert', 'wave', 'pixelate', 'hue', 'custom'], d.shaderPreset);
+    st.shaderCode = typeof src.shaderCode === 'string' ? src.shaderCode.slice(0, 100000) : '';
+    st.shaderOn = !!src.shaderOn && st.shaderPreset !== 'none' && !!st.shaderCode;
+    return st;
+  }
+  // 文字列/オブジェクトどちらでも受ける。不正なら Error を投げる
+  function parseProfileData(input) {
+    const obj = typeof input === 'string' ? JSON.parse(input) : input;
+    if (!obj || typeof obj !== 'object' || obj.format !== PFPP_FORMAT)
+      throw new Error('pfpp形式じゃないみたい');
+    if (Number(obj.version) > PFPP_VERSION)
+      throw new Error('新しいバージョンの.pfppでした（version ' + obj.version + '）');
+    const skin = (obj.skin && typeof obj.skin === 'object') ? obj.skin : {};
+    const geo = (obj.uploadedGeo && typeof obj.uploadedGeo === 'object') ? obj.uploadedGeo : null;
+    return { state: sanitizeProfileState(obj.state),
+      skin: { name: typeof skin.name === 'string' ? skin.name.slice(0, 200) : '',
+        dataUrl: typeof skin.dataUrl === 'string' && skin.dataUrl.startsWith('data:image/')
+          ? skin.dataUrl : '' },
+      uploadedGeo: geo && geo.json
+        ? { name: typeof geo.name === 'string' ? geo.name.slice(0, 200) : 'アップロードgeo',
+            json: geo.json } : null };
+  }
+  function syncAllUI() {
+    if (!built) return;
+    syncMode(); syncCrop(); syncFrame(); syncModel(); syncUiMode();
+    syncers.forEach(f => f()); shotCamSyncers.forEach(f => f());
+    controlSyncers.forEach(f => f());
+    syncShaderUI();
+    rebuildBoneList(); syncBoneEditor(); syncHistoryButtons(); syncEditorChrome();
+    requestRender();
+  }
+  // 状態を丸ごと差し替える（リセット/.pfpp読み込み共通）
+  function applyProfileState(state, skin, uploadedGeo, doneMsg) {
+    Object.assign(S, defaultPfpState(), state);
+    S.slim = S.model === 'alex';
+    S.uploadedGeo = null; S.uploadedGeoJson = null;
+    if (uploadedGeo) {
+      const parsed = parseGeo(uploadedGeo.json, uploadedGeo.name);
+      if (parsed) { S.uploadedGeo = parsed; S.uploadedGeoJson = uploadedGeo.json; }
+    }
+    if (S.model === 'upload' && !S.uploadedGeo) S.model = 'steve';
+    undoStack = []; redoStack = []; histTx = null;
+    panTool = false; spaceHeld = false;
+    if (S.shaderOn) S.shaderOn = tryCompileShader(S.shaderCode);
+    else { S.shaderError = ''; }
+    syncAllUI();
+    const finish = () => { if (doneMsg) setStatus(doneMsg); requestRender(); };
+    if (skin && skin.dataUrl) {
+      const img = new Image();
+      img.onload = () => {
+        if (img.width === 64 && (img.height === 64 || img.height === 32)) {
+          setSkin(normalizeSkin(img), skin.name || S.skinName);
+        } else loadDefaultSkin(true);
+        finish();
+      };
+      img.onerror = () => { loadDefaultSkin(true); finish(); };
+      img.src = skin.dataUrl;
+    } else loadDefaultSkin(true, finish);
+  }
+  function resetAll() {
+    applyProfileState(sanitizeProfileState({}), null, null,
+      '全リセットしました（デフォルト状態）');
+  }
+  function confirmResetAll() {
+    if (window.confirm('スキン・モデル・ボーン編集・ポーズ・カメラ・シェーダーまで全部デフォルトに戻します。よろしいですか？（.pfppに書き出してない分は消えます）'))
+      resetAll();
+  }
+  function exportProfile() {
+    const blob = new Blob([JSON.stringify(serializeProfile(), null, 2)],
+      { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `pfp-${S.skinName.replace(/[^\w\-]+/g, '_')}.pfpp`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    setStatus('.pfppを書き出しました');
+  }
+  function loadProfileFile(file) {
+    file.text().then((text) => {
+      let profile;
+      try { profile = parseProfileData(text); }
+      catch (e) { setStatus('.pfppとして読めませんでした（' + e.message + '）'); return; }
+      applyProfileState(profile.state, profile.skin, profile.uploadedGeo,
+        `.pfppを読み込みました: ${file.name}`);
+    }).catch(() => setStatus('.pfppを読み込めませんでした'));
+  }
+
   function exportPNG() {
     const size = S.exportSize;
     const done = (canvas) => canvas.toBlob((blob) => {
@@ -2693,7 +2839,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     id: 'pfp',
     enter() {
       active = true;
-      if (!built) { restoreModel(); restoreAdvanced(); buildUI(); if (!S.skin) loadDefaultSkin(true); }
+      if (!built) { clearLegacyPfpStorage(); buildUI(); if (!S.skin) loadDefaultSkin(true); }
       $('pfp-panel').classList.remove('hidden');
       const cw = $('canvas-wrap'); if (cw) cw.style.display = 'none';
       requestRender();
@@ -2711,6 +2857,6 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       pickBoneAt, selectedRootBoneNames, setEditorView: (v) => { editorView = v; }, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, applyBoneWorldDelta, setBoneVisible, resetBones, undoBoneEdits, redoBoneEdits, beginBoneHistory, endBoneHistory, historySizes: () => ({ undo: undoStack.length, redo: redoStack.length }), validateShaderCode, compileShaderProgram, SHADER_PRESETS, M, eulerMat, pivotMat, cubePivot, cubeWorldMatrix, transformPoint,
       defaultCam, sanitizeCam, activeCam, resolveRenderCam, cameraBasis, panCamera,
       CAM_PITCH_MAX, clampCamPitch, wrapCamYaw, BONE_LIMITS, setPanTool, getPanTool: () => panTool, getSpaceHeld: () => spaceHeld,
-      editorCamPivot: () => editorView ? editorView.pivotModel : null, previewRenderSize },
+      editorCamPivot: () => editorView ? editorView.pivotModel : null, previewRenderSize, defaultPfpState, serializeProfile, parseProfileData, sanitizeProfileState, sanitizeBoneEdits, applyProfileState, resetAll, syncAllUI, clearLegacyPfpStorage, LEGACY_PFP_STORAGE_KEYS, PFPP_FORMAT, PFPP_VERSION },
   };
 })();
