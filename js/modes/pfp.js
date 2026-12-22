@@ -83,8 +83,9 @@
     poseHead: 0, poseBody: 0, poseArmR: -0.15, poseArmL: 0.15, poseLeg: 0,
     glow: 0.55, chroma: 0.35, vignette: 0.45, rim: 0.7,
     spin: false, particles: true, // 自動回転は既定OFF（勝手に回るな）
-    gb: false, gbDither: true, gbRes: 144, // GBモード: 4階調緑+ドット絵化
-    frame: 'none', frameColor: '#0f380f', frameWidth: 4, // none|simple|gb|circle|round, 太さは%
+    greenBack: false, greenBackColor: '#00ff00', // GBモード: グリーンバック（背景を単色へ置換）
+    gameboy: false, gameboyDither: true, gameboyRes: 144, // ゲームボーイ風: 4階調緑+ドット絵化
+    frame: 'none', frameColor: '#0f380f', frameWidth: 4, // none|simple|gameboy|circle|round, 太さは%
     exportSize: 1024,
     uiMode: 'simple',      // simple 簡易（今の奴）/ advanced 上級（ボーン編集+カスタムシェーダー）
     boneEdits: {},         // {modelKey: {boneName: {t:[x,y,z], r:[deg], s:[x,y,z], visible}}}
@@ -157,7 +158,9 @@
 
   /* ---------- 2D描画 ---------- */
   function drawBackground(ctx, size) {
-    if (S.bgType === 'transparent') return;
+    // GB（グリーンバック）は compositePost で後段合成する。ここでは透明にしておくと
+    // カスタムシェーダーに背景色を変えられず、書き出しでも純色のまま残る。
+    if (S.greenBack || S.bgType === 'transparent') return;
     if (S.bgType === 'solid') { ctx.fillStyle = S.bg1; ctx.fillRect(0, 0, size, size); return; }
     const g = ctx.createLinearGradient(0, 0, size, size);
     g.addColorStop(0, S.bg1); g.addColorStop(1, S.bg2);
@@ -222,12 +225,12 @@
     }
   }
 
-  /* ---------- GBモード + フレーム（2D/3D共通の後処理） ---------- */
-  // 初代GB風4階調パレット（濃い→薄い）
-  const GB_PALETTE = [[15,56,15],[48,98,48],[139,172,15],[155,188,15]];
+  /* ---------- GB（グリーンバック）+ ゲームボーイ風 + フレーム（2D/3D共通の後処理） ---------- */
+  // 初代ゲームボーイ風4階調パレット（濃い→薄い）
+  const GAMEBOY_PALETTE = [[15,56,15],[48,98,48],[139,172,15],[155,188,15]];
   const BAYER4 = [0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5];
   // ImageData相当 {data,w,h} を輝度4階調へ量子化。透明ピクセルは透明のまま。
-  function gbQuantize(img, dither) {
+  function gameboyQuantize(img, dither) {
     const { data, width: w, height: h } = img;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4;
@@ -235,30 +238,33 @@
       let lum = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
       if (dither) lum += ((BAYER4[(y % 4) * 4 + (x % 4)] + 0.5) / 16 - 0.5) / 3;
       const idx = Math.max(0, Math.min(3, Math.floor(lum * 4)));
-      const [r, g, b] = GB_PALETTE[idx];
+      const [r, g, b] = GAMEBOY_PALETTE[idx];
       data[i] = r; data[i + 1] = g; data[i + 2] = b;
     }
     return img;
   }
-  let gbTmp = null;
-  // ベース画像を ctx(size×size) へ合成: GB量子化+ドット絵化 → フレーム
+  let gameboyTmp = null;
+  // ベース画像を ctx(size×size) へ合成:
+  // カスタムシェーダー → GB（グリーンバック）下敷き → ゲームボーイ風量子化 → フレーム
   function compositePost(ctx, size, src) {
     ctx.clearRect(0, 0, size, size);
     ctx.imageSmoothingEnabled = false;
-    // カスタムシェーダー（2D/3D共通・書き出しにも反映）→ GB → フレーム の順
     const shaded = applyCustomShader(src, size);
     if (shaded) src = shaded;
-    if (S.gb) {
-      const res = Math.max(32, Math.min(512, Math.round(S.gbRes)));
-      if (!gbTmp) gbTmp = document.createElement('canvas');
-      gbTmp.width = res; gbTmp.height = res;
-      const tx = gbTmp.getContext('2d', { willReadFrequently: true });
+    // GB = グリーンバック。背景は描画元では透明にし、ここで純色を敷くので
+    // 2D/3D・プレビュー・PNG書き出しの全部で背景だけが置き換わる。
+    if (S.greenBack) { ctx.fillStyle = S.greenBackColor; ctx.fillRect(0, 0, size, size); }
+    if (S.gameboy) {
+      const res = Math.max(32, Math.min(512, Math.round(S.gameboyRes)));
+      if (!gameboyTmp) gameboyTmp = document.createElement('canvas');
+      gameboyTmp.width = res; gameboyTmp.height = res;
+      const tx = gameboyTmp.getContext('2d', { willReadFrequently: true });
       tx.clearRect(0, 0, res, res);
       tx.imageSmoothingEnabled = true; // 縮小時は平均化してから量子化
       tx.drawImage(src, 0, 0, res, res);
       const img = tx.getImageData(0, 0, res, res);
-      tx.putImageData(gbQuantize(img, S.gbDither), 0, 0);
-      ctx.drawImage(gbTmp, 0, 0, size, size);
+      tx.putImageData(gameboyQuantize(img, S.gameboyDither), 0, 0);
+      ctx.drawImage(gameboyTmp, 0, 0, size, size);
     } else {
       ctx.drawImage(src, 0, 0, size, size);
     }
@@ -281,15 +287,15 @@
       if (S.frame === 'circle') ctx.arc(size/2, size/2, size/2 - t/2, 0, Math.PI*2);
       else ctx.roundRect(t/2, t/2, size - t, size - t, size * 0.14 - t/2);
       ctx.stroke();
-    } else if (S.frame === 'gb') {
-      // GB風: 濃緑の太枠 + 薄緑の内帯 + 四隅のネジ風ドット
+    } else if (S.frame === 'gameboy') {
+      // ゲームボーイ風: 濃緑の太枠 + 薄緑の内帯 + 四隅のネジ風ドット
       const hex = (c) => '#' + c.map(v => v.toString(16).padStart(2,'0')).join('');
-      ctx.strokeStyle = hex(GB_PALETTE[0]); ctx.lineWidth = t;
+      ctx.strokeStyle = hex(GAMEBOY_PALETTE[0]); ctx.lineWidth = t;
       ctx.strokeRect(t/2, t/2, size - t, size - t);
-      ctx.strokeStyle = hex(GB_PALETTE[3]); ctx.lineWidth = Math.max(1, t * 0.35);
+      ctx.strokeStyle = hex(GAMEBOY_PALETTE[3]); ctx.lineWidth = Math.max(1, t * 0.35);
       const inset = t + Math.max(1, t * 0.35) / 2;
       ctx.strokeRect(inset, inset, size - inset*2, size - inset*2);
-      ctx.fillStyle = hex(GB_PALETTE[2]);
+      ctx.fillStyle = hex(GAMEBOY_PALETTE[2]);
       const r = Math.max(1.5, t * 0.22), m = t / 2;
       for (const [cx, cy] of [[m,m],[size-m,m],[m,size-m],[size-m,size-m]]) {
         ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fill();
@@ -857,7 +863,8 @@
     gl.uniform1f(u('uGlow'), S.glow); gl.uniform1f(u('uChroma'), S.chroma);
     gl.uniform1f(u('uVig'), S.vignette); gl.uniform1f(u('uTime'), timeMs / 1000);
     gl.uniform3fv(u('uBg1'), hexRgb(S.bg1)); gl.uniform3fv(u('uBg2'), hexRgb(S.bg2));
-    gl.uniform1f(u('uBgMode'), S.bgType === 'transparent' ? 2 : S.bgType === 'solid' ? 1 : 0);
+    // GB（グリーンバック）時は3D側の背景も透明にし、compositePostで純色を敷く
+    gl.uniform1f(u('uBgMode'), (S.greenBack || S.bgType === 'transparent') ? 2 : S.bgType === 'solid' ? 1 : 0);
     gl.uniform1f(u('uParticles'), S.particles ? 1 : 0);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -869,7 +876,7 @@
 
   /* ---------- カスタムシェーダー（ポストプロセス） ----------
      ユーザーの fragment shader を別WebGLキャンバスで実行し、
-     compositePost の前段（GB/フレームより前）に挟む。2D/3D/書き出し共通。
+     compositePost の前段（GBグリーンバック/ゲームボーイ風/フレームより前）に挟む。2D/3D/書き出し共通。
      使える uniform: uTex(sampler2D) / uTime(秒) / uResolution(vec2)、varying vUV。 */
   const SHADER_HEAD = 'precision mediump float;\nuniform sampler2D uTex;\n' +
     'uniform float uTime;\nuniform vec2 uResolution;\nvarying vec2 vUV;\n';
@@ -1249,7 +1256,7 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     }
   }
   function buildShaderUI(sec) {
-    sec.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">fragment shader を2D/3D共通の後処理として実行（GB/フレームの前段、書き出しにも反映）。uniform: uTex（元画像）/ uTime（秒）/ uResolution（px）、varying vUV（0..1）。</div>`));
+    sec.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">fragment shader を2D/3D共通の後処理として実行（GBグリーンバック/ゲームボーイ風/フレームの前段、書き出しにも反映）。uniform: uTex（元画像）/ uTime（秒）/ uResolution（px）、varying vUV（0..1）。</div>`));
     const row = el(`<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
       <select style="border-radius:8px;padding:5px;">
         <option value="none">なし</option><option value="invert">反転</option>
@@ -1428,32 +1435,41 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
     compSec.appendChild(bgRow);
     right.appendChild(compSec);
 
-    // GBモード・フレーム（2D/3D共通）
-    const gbSec = section('GBモード・フレーム');
-    const gbRow = el(`<div style="display:flex;gap:14px;font-size:12px;color:var(--pfp-label);flex-wrap:wrap;">
-      <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" style="accent-color:#306230;"> GBモード</label>
+    // GB（グリーンバック）・ゲームボーイ風・フレーム（2D/3D共通）
+    const effectsSec = section('GB（グリーンバック）・ゲームボーイ風・フレーム');
+    const greenBackRow = el(`<div style="display:flex;gap:14px;align-items:center;font-size:12px;color:var(--pfp-label);flex-wrap:wrap;">
+      <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" style="accent-color:#00c853;"> GBモード（グリーンバック）</label>
+      <label style="display:flex;gap:5px;align-items:center;">色 <input type="color" value="${S.greenBackColor}" style="vertical-align:middle;"></label>
+      <span style="font-size:11px;color:var(--pfp-hint);">背景をこの単色に置き換え（既定 #00ff00、書き出しにも反映）</span></div>`);
+    const greenBackCb = greenBackRow.querySelector('input[type=checkbox]');
+    const greenBackColor = greenBackRow.querySelector('input[type=color]');
+    greenBackCb.addEventListener('change', () => { S.greenBack = greenBackCb.checked; requestRender(); });
+    greenBackColor.addEventListener('input', () => { S.greenBackColor = greenBackColor.value; requestRender(); });
+    effectsSec.appendChild(greenBackRow);
+    const gameboyRow = el(`<div style="display:flex;gap:14px;font-size:12px;color:var(--pfp-label);flex-wrap:wrap;">
+      <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" style="accent-color:#306230;"> ゲームボーイ風（4階調）</label>
       <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" checked style="accent-color:#306230;"> ディザ</label></div>`);
-    const [gbCb, ditherCb] = gbRow.querySelectorAll('input');
-    gbCb.addEventListener('change', () => { S.gb = gbCb.checked; requestRender(); });
-    ditherCb.addEventListener('change', () => { S.gbDither = ditherCb.checked; requestRender(); });
-    gbSec.appendChild(gbRow);
-    addSlider(gbSec, 'ドットの粗さ', 48, 256, 4, () => S.gbRes, v => S.gbRes = v, v => v.toFixed(0) + 'px');
+    const [gameboyCb, ditherCb] = gameboyRow.querySelectorAll('input');
+    gameboyCb.addEventListener('change', () => { S.gameboy = gameboyCb.checked; requestRender(); });
+    ditherCb.addEventListener('change', () => { S.gameboyDither = ditherCb.checked; requestRender(); });
+    effectsSec.appendChild(gameboyRow);
+    addSlider(effectsSec, 'ゲームボーイ風ドットの粗さ', 48, 256, 4, () => S.gameboyRes, v => S.gameboyRes = v, v => v.toFixed(0) + 'px');
     const frameRow = el(`<div style="display:flex;gap:6px;flex-wrap:wrap;"></div>`);
-    [['none','なし'],['simple','シンプル'],['gb','GB風'],['circle','円形'],['round','角丸']].forEach(([v, label]) => {
+    [['none','なし'],['simple','シンプル'],['gameboy','ゲームボーイ風'],['circle','円形'],['round','角丸']].forEach(([v, label]) => {
       const b = el(`<button type="button" class="${btnCls} pfp-btn">${label}</button>`);
       b.dataset.frame = v;
       b.addEventListener('click', () => { S.frame = v; syncFrame(); requestRender(); });
       frameRow.appendChild(b);
     });
-    gbSec.appendChild(frameRow);
+    effectsSec.appendChild(frameRow);
     const frameColRow = el(`<div style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--pfp-label);">
       <label>枠の色 <input type="color" value="${S.frameColor}" style="vertical-align:middle;"></label>
-      <span style="font-size:11px;color:var(--pfp-hint);">GB風は色固定。円形/角丸は外側が透明に</span></div>`);
+      <span style="font-size:11px;color:var(--pfp-hint);">ゲームボーイ風は色固定。円形/角丸は外側が透明に</span></div>`);
     const fc = frameColRow.querySelector('input[type=color]');
     fc.addEventListener('input', () => { S.frameColor = fc.value; requestRender(); });
-    gbSec.appendChild(frameColRow);
-    addSlider(gbSec, '枠の太さ', 0.5, 12, 0.5, () => S.frameWidth, v => S.frameWidth = v, v => v.toFixed(1) + '%');
-    right.appendChild(gbSec);
+    effectsSec.appendChild(frameColRow);
+    addSlider(effectsSec, '枠の太さ', 0.5, 12, 0.5, () => S.frameWidth, v => S.frameWidth = v, v => v.toFixed(1) + '%');
+    right.appendChild(effectsSec);
 
     // 3D専用
     const sec3d = section('無駄に使う設定ｗ (3D)');
@@ -1651,6 +1667,6 @@ body.light-theme #pfp-panel{color-scheme:light;--pfp-bg:linear-gradient(180deg,#
       const cw = $('canvas-wrap'); if (cw) cw.style.display = '';
     },
     frame() {},
-    _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, loadDefaultSkin, DEFAULT_SKIN_DATA_URL, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry, GB_PALETTE, gbQuantize, drawFrame, compositePost , modelKey, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, setBoneVisible, resetBones, validateShaderCode, compileShaderProgram, SHADER_PRESETS, M },
+    _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, loadDefaultSkin, DEFAULT_SKIN_DATA_URL, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry, GAMEBOY_PALETTE, gameboyQuantize, drawFrame, compositePost , modelKey, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, setBoneVisible, resetBones, validateShaderCode, compileShaderProgram, SHADER_PRESETS, M },
   };
 })();
