@@ -562,8 +562,8 @@
   function el(html) { const d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
   const btnCls = 'px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer';
   function slider(label, min, max, step, get, set, fmt) {
-    const row = el(`<label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#cbd5e1;">
-      <span style="width:92px;flex:none;">${label}</span>
+    const row = el(`<label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#e8eef7;">
+      <span style="width:92px;flex:none;font-weight:600;">${label}</span>
       <input type="range" min="${min}" max="${max}" step="${step}" style="flex:1;accent-color:#22c55e;">
       <span style="width:44px;text-align:right;font-variant-numeric:tabular-nums;"></span></label>`);
     const input = row.querySelector('input'), val = row.querySelectorAll('span')[1];
@@ -573,8 +573,8 @@
     return row;
   }
   function section(title) {
-    const s = el(`<div style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px;">
-      <div style="font-size:12px;font-weight:700;color:#e2e8f0;border-bottom:1px solid rgba(255,255,255,.1);padding-bottom:6px;">${title}</div></div>`);
+    const s = el(`<div style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px;">
+      <div style="font-size:12px;font-weight:700;color:#ffffff;border-bottom:1px solid rgba(255,255,255,.22);padding-bottom:6px;">${title}</div></div>`);
     return s;
   }
 
@@ -582,6 +582,8 @@
   function buildUI() {
     const panel = $('pfp-panel');
     panel.innerHTML = '';
+    panel.style.background = 'linear-gradient(180deg,#0f172a,#111827)';
+    panel.style.color = '#f1f5f9';
     const wrap = el(`<div style="display:flex;flex-wrap:wrap;gap:16px;justify-content:center;align-items:flex-start;max-width:1060px;margin:0 auto;"></div>`);
     const left = el(`<div style="display:flex;flex-direction:column;gap:10px;align-items:center;"></div>`);
     const right = el(`<div style="display:flex;flex-direction:column;gap:12px;width:min(360px,92vw);"></div>`);
@@ -603,7 +605,7 @@
     canvas3d = el(`<canvas width="512" height="512" style="width:100%;height:100%;display:none;"></canvas>`);
     stage.appendChild(canvas2d); stage.appendChild(canvas3d);
     left.appendChild(stage);
-    statusEl = el(`<div style="font-size:12px;color:#94a3b8;min-height:16px;text-align:center;"></div>`);
+    statusEl = el(`<div style="font-size:12px;color:#d7e0ee;min-height:16px;text-align:center;"></div>`);
     left.appendChild(statusEl);
 
     // ドラッグ: 3Dは回転、2Dは位置。ホイールでズーム
@@ -634,10 +636,10 @@
     // スキン入力
     const skinSec = section('スキン');
     const fileRow = el(`<div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <label class="${btnCls} bg-white/10 hover:bg-white/15 text-slate-100 border-white/15" style="display:inline-block;">PNGを選ぶ
+      <label class="${btnCls} bg-white/15 hover:bg-white/25 text-white border-white/30" style="display:inline-block;">PNGを選ぶ
         <input type="file" accept="image/png,image/*" style="display:none;"></label>
-      <button type="button" class="${btnCls} bg-white/10 hover:bg-white/15 text-slate-100 border-white/15">サンプルに戻す</button>
-      <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;">
+      <button type="button" class="${btnCls} bg-white/15 hover:bg-white/25 text-white border-white/30">サンプルに戻す</button>
+      <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:#e8eef7;">
         <input type="checkbox" style="accent-color:#22c55e;"> 細腕 (Alex)</label></div>`);
     fileRow.querySelector('input[type=file]').addEventListener('change', (e) => {
       if (e.target.files[0]) loadSkinFile(e.target.files[0]);
@@ -646,24 +648,24 @@
     fileRow.querySelector('input[type=checkbox]').addEventListener('change', (e) => { S.slim = e.target.checked; requestRender(); });
     skinSec.appendChild(fileRow);
     const userRow = el(`<div style="display:flex;gap:8px;">
-      <select style="background:#1e293b;border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:5px;color:#e2e8f0;">
+      <select style="background:#1e293b;border:1px solid rgba(255,255,255,.3);border-radius:8px;padding:5px;color:#e2e8f0;">
         <option value="be">統合版</option><option value="je">Java版</option>
       </select>
-      <input type="text" placeholder="ユーザー名 / ゲーマータグ" style="flex:1;min-width:0;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.15);border-radius:10px;padding:6px 10px;color:#e2e8f0;font-size:13px;">
+      <input type="text" placeholder="ユーザー名 / ゲーマータグ" style="flex:1;min-width:0;background:#1e293b;border:1px solid rgba(255,255,255,.3);border-radius:10px;padding:6px 10px;color:#e2e8f0;font-size:13px;">
       <button type="button" class="${btnCls} bg-sky-500/25 text-sky-200 border-sky-400/60">取得</button></div>`);
     const fetchUser = () => fetchSkinByName(userRow.querySelector('input').value.trim(),
       userRow.querySelector('select').value);
     userRow.querySelector('button').addEventListener('click', fetchUser);
     userRow.querySelector('input').addEventListener('keydown', (e) => { if (e.key === 'Enter') fetchUser(); });
     skinSec.appendChild(userRow);
-    skinSec.appendChild(el(`<div style="font-size:11px;color:#64748b;">64×64 / 64×32 のスキンPNG対応。画像をプレビューへドラッグ＆ドロップでもOK。</div>`));
+    skinSec.appendChild(el(`<div style="font-size:11px;color:#b3c0d4;">64×64 / 64×32 のスキンPNG対応。画像をプレビューへドラッグ＆ドロップでもOK。</div>`));
     right.appendChild(skinSec);
 
     // 構図・背景
     const compSec = section('構図・背景');
     const cropRow = el(`<div style="display:flex;gap:6px;"></div>`);
     [['full', '全身'], ['upper', '上半身'], ['face', '顔アップ']].forEach(([v, label]) => {
-      const b = el(`<button type="button" class="${btnCls} bg-white/5 text-slate-300 border-white/10">${label}</button>`);
+      const b = el(`<button type="button" class="${btnCls} bg-white/10 text-slate-100 border-white/25">${label}</button>`);
       b.addEventListener('click', () => { S.crop = v; syncCrop(); requestRender(); });
       b.dataset.crop = v; cropRow.appendChild(b);
     });
@@ -672,8 +674,8 @@
     addSlider(compSec, '拡大', 0.3, 3, 0.01, () => S.scale, v => S.scale = v, v => v.toFixed(2));
     addSlider(compSec, '横位置', -50, 50, 0.5, () => S.offX, v => S.offX = v, v => v.toFixed(0));
     addSlider(compSec, '縦位置', -50, 50, 0.5, () => S.offY, v => S.offY = v, v => v.toFixed(0));
-    const bgRow = el(`<div style="display:flex;gap:8px;align-items:center;font-size:12px;color:#cbd5e1;flex-wrap:wrap;">
-      <select style="background:#1e293b;border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:5px;color:#e2e8f0;">
+    const bgRow = el(`<div style="display:flex;gap:8px;align-items:center;font-size:12px;color:#e8eef7;flex-wrap:wrap;">
+      <select style="background:#1e293b;border:1px solid rgba(255,255,255,.3);border-radius:8px;padding:5px;color:#e2e8f0;">
         <option value="gradient">グラデーション</option><option value="solid">単色</option><option value="transparent">透明</option>
       </select>
       <label>色1 <input type="color" value="${S.bg1}" style="vertical-align:middle;"></label>
@@ -698,20 +700,20 @@
     addSlider(sec3d, '色収差', 0, 2, 0.01, () => S.chroma, v => S.chroma = v, v => v.toFixed(2));
     addSlider(sec3d, 'ビネット', 0, 1.5, 0.01, () => S.vignette, v => S.vignette = v, v => v.toFixed(2));
     addSlider(sec3d, 'リムライト', 0, 2, 0.01, () => S.rim, v => S.rim = v, v => v.toFixed(2));
-    const togRow = el(`<div style="display:flex;gap:14px;font-size:12px;color:#cbd5e1;">
+    const togRow = el(`<div style="display:flex;gap:14px;font-size:12px;color:#e8eef7;">
       <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" checked style="accent-color:#e879f9;"> 自動回転</label>
       <label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" checked style="accent-color:#e879f9;"> パーティクル</label></div>`);
     const [spinCb, partCb] = togRow.querySelectorAll('input');
     spinCb.addEventListener('change', () => { S.spin = spinCb.checked; requestRender(); });
     partCb.addEventListener('change', () => { S.particles = partCb.checked; requestRender(); });
     sec3d.appendChild(togRow);
-    sec3d.appendChild(el(`<div style="font-size:11px;color:#64748b;">プレビューをドラッグで回転、ホイールでズーム。</div>`));
+    sec3d.appendChild(el(`<div style="font-size:11px;color:#b3c0d4;">プレビューをドラッグで回転、ホイールでズーム。</div>`));
     right.appendChild(sec3d);
 
     // 書き出し
     const expSec = section('書き出し');
     const expRow = el(`<div style="display:flex;gap:8px;align-items:center;">
-      <select style="background:#1e293b;border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:6px;color:#e2e8f0;">
+      <select style="background:#1e293b;border:1px solid rgba(255,255,255,.3);border-radius:8px;padding:6px;color:#e2e8f0;">
         <option value="512">512×512</option><option value="1024" selected>1024×1024</option><option value="2048">2048×2048（無駄）</option>
       </select>
       <button type="button" class="${btnCls} bg-emerald-500/30 hover:bg-emerald-500/40 text-emerald-100 border-emerald-400/60" style="flex:1;padding:9px;">PNGをダウンロード</button></div>`);
@@ -729,12 +731,12 @@
     document.querySelectorAll('[data-crop]').forEach(b => {
       b.className = btnCls + (b.dataset.crop === S.crop
         ? ' bg-emerald-500/25 text-emerald-200 border-emerald-400/60'
-        : ' bg-white/5 text-slate-300 border-white/10');
+        : ' bg-white/10 text-slate-100 border-white/25');
     });
   }
   function syncMode() {
     for (const [mode, { b, activeCls }] of Object.entries(modeBtns)) {
-      b.className = btnCls + ' ' + (S.mode === mode ? activeCls : 'bg-white/5 text-slate-300 border-white/10');
+      b.className = btnCls + ' ' + (S.mode === mode ? activeCls : 'bg-white/10 text-slate-100 border-white/25');
     }
     if (canvas2d) canvas2d.style.display = S.mode === '2d' ? 'block' : 'none';
     if (canvas3d) canvas3d.style.display = S.mode === '3d' ? 'block' : 'none';
@@ -766,11 +768,12 @@
     img.onerror = () => { URL.revokeObjectURL(url); setStatus('画像を読み込めませんでした'); };
     img.src = url;
   }
+  const httpsUrl = (url) => String(url).replace(/^http:\/\//i, 'https://');
   async function fetchSkinByName(name, edition) {
     if (!name) return;
     setStatus(`${name} のスキンを取得中…`);
     const loadBitmap = async (url) => {
-      const res = await fetch(url, { mode: 'cors' });
+      const res = await fetch(httpsUrl(url), { mode: 'cors' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const bmp = await createImageBitmap(await res.blob());
       if (bmp.width !== 64 || (bmp.height !== 64 && bmp.height !== 32)) throw new Error('size');
@@ -785,7 +788,8 @@
         const skinRes = await fetch(`https://api.geysermc.org/v2/skin/${xuidJson.data.xuid}`);
         const skinJson = await skinRes.json();
         const tex = JSON.parse(atob(skinJson.value)).textures.SKIN;
-        setSkin(normalizeSkin(await loadBitmap(tex.url)), name);
+        // GeyserMCのtextures URLはhttpで返るのでhttpsに書き換える (Mixed Content回避)
+        setSkin(normalizeSkin(await loadBitmap(httpsUrl(tex.url))), name);
         return;
       }
       // Java版
@@ -859,6 +863,6 @@
       const cw = $('canvas-wrap'); if (cw) cw.style.display = '';
     },
     frame() {},
-    _test: { PARTS, FRONT2D, faceUV, cropRect, boxGeometry, normalizeSkin, makeSampleSkin, S, D_PLAYER_GEO, geoCubeGeometry },
+    _test: { httpsUrl, PARTS, FRONT2D, faceUV, cropRect, boxGeometry, normalizeSkin, makeSampleSkin, S, D_PLAYER_GEO, geoCubeGeometry },
   };
 })();
