@@ -13,25 +13,27 @@
    * 面の並びは共通: top(u+d,v) bottom(u+d+w,v) right(u,v+d)
    * front(u+d,v+d) left(u+d+w,v+d) back(u+d+w+d,v+d)
    */
+  // humanoid.custom.geo.json の bone/cube そのまま: origin/size/uv/pivot/inflate
+  // pos は cube 中心 x/z と底面 y（inflate 分だけ下がる）
   const PARTS = {
-    head:      { box: [0, 0, 8, 8, 8],    size: [8, 8, 8],    pos: [0, 24, 0],  pivot: [0, 24, 0] },
-    hat:       { box: [32, 0, 8, 8, 8],   size: [8.6, 8.6, 8.6], pos: [0, 24, 0], pivot: [0, 24, 0], overlay: true },
-    body:      { box: [16, 16, 8, 12, 4], size: [8, 12, 4],   pos: [0, 12, 0],  pivot: [0, 12, 0] },
-    bodyOver:  { box: [16, 32, 8, 12, 4], size: [8.5, 12.5, 4.5], pos: [0, 12, 0], pivot: [0, 12, 0], overlay: true },
-    armR:      { box: [40, 16, 4, 12, 4], size: [4, 12, 4],   pos: [-6, 12, 0], pivot: [-6, 22, 0] },
-    armROver:  { box: [40, 32, 4, 12, 4], size: [4.5, 12.5, 4.5], pos: [-6, 12, 0], pivot: [-6, 22, 0], overlay: true },
-    armL:      { box: [32, 48, 4, 12, 4], size: [4, 12, 4],   pos: [6, 12, 0],  pivot: [6, 22, 0] },
-    armLOver:  { box: [48, 48, 4, 12, 4], size: [4.5, 12.5, 4.5], pos: [6, 12, 0], pivot: [6, 22, 0], overlay: true },
-    legR:      { box: [4, 16, 4, 12, 4],  size: [4, 12, 4],   pos: [-2, 0, 0],  pivot: [-2, 12, 0] },
-    legROver:  { box: [4, 32, 4, 12, 4],  size: [4.5, 12.5, 4.5], pos: [-2, 0, 0], pivot: [-2, 12, 0], overlay: true },
-    legL:      { box: [20, 48, 4, 12, 4], size: [4, 12, 4],   pos: [2, 0, 0],   pivot: [2, 12, 0] },
-    legLOver:  { box: [4, 48, 4, 12, 4],  size: [4.5, 12.5, 4.5], pos: [2, 0, 0], pivot: [2, 12, 0], overlay: true },
+    head:      { box: [0, 0, 8, 8, 8],    size: [8, 8, 8],    pos: [0, 24, 0],     pivot: [0, 24, 0] },
+    hat:       { box: [32, 0, 8, 8, 8],   size: [8, 8, 8],    pos: [0, 24, 0],     pivot: [0, 24, 0], overlay: true, inflate: 0.5 },
+    body:      { box: [16, 16, 8, 12, 4], size: [8, 12, 4],   pos: [0, 12, 0],     pivot: [0, 24, 0] },
+    bodyOver:  { box: [16, 32, 8, 12, 4], size: [8, 12, 4],   pos: [0, 12, 0],     pivot: [0, 24, 0], overlay: true, inflate: 0.25 },
+    armR:      { box: [40, 16, 4, 12, 4], size: [4, 12, 4],   pos: [-6, 12, 0],    pivot: [-5, 22, 0] },
+    armROver:  { box: [40, 32, 4, 12, 4], size: [4, 12, 4],   pos: [-6, 12, 0],    pivot: [-5, 22, 0], overlay: true, inflate: 0.25 },
+    armL:      { box: [32, 48, 4, 12, 4], size: [4, 12, 4],   pos: [6, 12, 0],     pivot: [5, 22, 0] },
+    armLOver:  { box: [48, 48, 4, 12, 4], size: [4, 12, 4],   pos: [6, 12, 0],     pivot: [5, 22, 0], overlay: true, inflate: 0.25 },
+    legR:      { box: [0, 16, 4, 12, 4],  size: [4, 12, 4],   pos: [-1.9, 0, 0],   pivot: [-1.9, 12, 0] },
+    legROver:  { box: [0, 32, 4, 12, 4],  size: [4, 12, 4],   pos: [-1.9, 0, 0],   pivot: [-1.9, 12, 0], overlay: true, inflate: 0.25 },
+    legL:      { box: [16, 48, 4, 12, 4], size: [4, 12, 4],   pos: [1.9, 0, 0],    pivot: [1.9, 12, 0] },
+    legLOver:  { box: [0, 48, 4, 12, 4],  size: [4, 12, 4],   pos: [1.9, 0, 0],    pivot: [1.9, 12, 0], overlay: true, inflate: 0.25 },
   };
   // 2D正面の貼り付け先 [x, y]（16x32のキャラ空間、腕4px前提）
   const FRONT2D = {
     head: [4, 0], hat: [4, 0], body: [4, 8], bodyOver: [4, 8],
     armR: [0, 8], armROver: [0, 8], armL: [12, 8], armLOver: [12, 8],
-    legR: [4, 20], legROver: [4, 20], legL: [8, 20], legLOver: [8, 20],
+    legR: [4.1, 20], legROver: [4.1, 20], legL: [7.9, 20], legLOver: [7.9, 20],
   };
   function faceUV(box, face) {
     const [u, v, w, h, d] = box;
@@ -93,7 +95,7 @@
     box(32, 48, 4, 12, 4, { front: skin, side: skin, back: skin, top: shirt, bottom: skin });
     fill(36, 52, 4, 4, shirt); fill(32, 52, 4, 4, shirt); fill(40, 52, 4, 4, shirt); fill(44, 52, 4, 4, shirt);
     const leg = (u, v) => { box(u, v, 4, 12, 4, { front: pants, side: pants, back: pants, top: pants, bottom: shoe }); fill(u + 4, v + 14, 4, 2, shoe); };
-    leg(4, 16); leg(20, 48);
+    leg(0, 16); leg(16, 48);
     return c;
   }
 
@@ -104,12 +106,24 @@
     x.imageSmoothingEnabled = false;
     if (img.height >= 64) { x.drawImage(img, 0, 0, 64, 64); return c; }
     x.drawImage(img, 0, 0, 64, 32);
-    const mirror = (su, sv, du, dv, w, h) => {
+    // 左腕/左脚は右の鏡映（player_armor.json の mirror:true 相当）を
+    // 現行UVへ焼き込む: 面ごとに左右反転し、right/left 面を入れ替える。
+    // 領域全体を反転すると front/back の位置まで入れ替わってしまう。
+    const mirrorFace = (su, sv, du, dv, w, h) => {
       x.save(); x.translate(du + w, dv); x.scale(-1, 1);
       x.drawImage(img, su, sv, w, h, 0, 0, w, h); x.restore();
     };
-    mirror(4, 16, 20, 48, 16, 16);   // 右脚 → 左脚
-    mirror(40, 16, 32, 48, 16, 16);  // 右腕 → 左腕
+    const mirrorLimb = (su, sv, du, dv) => {
+      const box = [su, sv, 4, 12, 4], dbox = [du, dv, 4, 12, 4];
+      const swap = { right: 'left', left: 'right' };
+      for (const face of ['top', 'bottom', 'right', 'front', 'left', 'back']) {
+        const [fx, fy, fw, fh] = faceUV(box, face);
+        const [tx, ty] = faceUV(dbox, swap[face] || face);
+        mirrorFace(fx, fy, tx, ty, fw, fh);
+      }
+    };
+    mirrorLimb(0, 16, 16, 48);   // 右脚 → 左脚
+    mirrorLimb(40, 16, 32, 48);  // 右腕 → 左腕
     return c;
   }
 
@@ -127,6 +141,31 @@
     if (S.crop === 'upper') return { x: -1, y: -1, w: 18, h: 18 };
     return { x: -1, y: -1, w: 18, h: 34 };
   }
+  // 顔アップ: 後頭部を左右反転して少し大きく後ろに敷くと、髪の側面が
+  // 顔の両脇に覗いて立体感が出る（参考実装のアイコン生成方式）
+  function renderFaceIcon(ctx, size, ox, oy, unit) {
+    const layers = [
+      // [part, face, flip, grow]
+      ['head', 'back', true, 0],
+      ['hat', 'back', true, 0.25],
+      ['head', 'front', false, 0],
+      ['hat', 'front', false, 0.5],
+    ];
+    for (const [name, face, flip, grow] of layers) {
+      const [su, sv, sw, sh] = faceUV(PARTS[name].box, face);
+      const [dx, dy] = FRONT2D[name];
+      const px = ox + (dx - grow) * unit, py = oy + (dy - grow) * unit;
+      const pw = (sw + grow * 2) * unit, ph = (sh + grow * 2) * unit;
+      if (flip) {
+        ctx.save();
+        ctx.translate(px + pw, py); ctx.scale(-1, 1);
+        ctx.drawImage(S.skin, su, sv, sw, sh, 0, 0, pw, ph);
+        ctx.restore();
+      } else {
+        ctx.drawImage(S.skin, su, sv, sw, sh, px, py, pw, ph);
+      }
+    }
+  }
   function render2D(ctx, size) {
     ctx.clearRect(0, 0, size, size);
     drawBackground(ctx, size);
@@ -136,6 +175,7 @@
     const unit = (size / Math.max(cr.w, cr.h)) * S.scale;
     const ox = size / 2 - (cr.x + cr.w / 2) * unit + S.offX * size / 100;
     const oy = size / 2 - (cr.y + cr.h / 2) * unit + S.offY * size / 100;
+    if (S.crop === 'face') { renderFaceIcon(ctx, size, ox, oy, unit); return; }
     const order = ['legR', 'legL', 'armR', 'armL', 'body', 'head',
       'legROver', 'legLOver', 'armROver', 'armLOver', 'bodyOver', 'hat'];
     for (const name of order) {
@@ -143,9 +183,9 @@
       const [su, sv, sw, sh] = faceUV(p.box, 'front');
       let [dx, dy] = FRONT2D[name];
       let dw = sw;
-      if (S.slim && name.startsWith('arm')) { dw = 3; if (name.startsWith('armL')) dx += 1; }
-      // オーバーレイは少し大きく
-      const grow = p.overlay ? 0.35 : 0;
+      if (S.slim && name.startsWith('arm')) { dw = 3; if (name.startsWith('armR')) dx += 1; }
+      // オーバーレイは geo の inflate 分だけ大きく
+      const grow = p.inflate || 0;
       ctx.drawImage(S.skin, su, sv, sw, sh,
         ox + (dx - grow) * unit, oy + (dy - grow) * unit,
         (dw + grow * 2) * unit, (sh + grow * 2) * unit);
@@ -273,8 +313,9 @@
 
   // 箱ジオメトリ: 位置/UV/法線
   function boxGeometry(part) {
-    const [w, h, d] = part.size;
-    const x0 = -w/2, x1 = w/2, y0 = 0, y1 = h, z0 = -d/2, z1 = d/2;
+    const inf = part.inflate || 0;
+    const [w, h, d] = part.size.map(v => v + inf * 2);
+    const x0 = -w/2, x1 = w/2, y0 = -inf, y1 = h - inf, z0 = -d/2, z1 = d/2;
     const faces = [
       // face, 4頂点(反時計), 法線
       ['front', [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]], [0,0,1]],
@@ -300,14 +341,16 @@
   const geomCache = {};
   function drawPart(name, model, viewProj, camPos) {
     const part = PARTS[name];
-    if (!geomCache[name]) {
-      const g = boxGeometry(part);
+    const cacheKey = name + (S.slim && name.startsWith('arm') ? '-slim' : '');
+    if (!geomCache[cacheKey]) {
+      const g = boxGeometry(S.slim && name.startsWith('arm')
+        ? { ...part, size: [3, part.size[1], part.size[2]] } : part);
       const mk = (arr, type) => { const b = gl.createBuffer();
         gl.bindBuffer(type, b); gl.bufferData(type, type === gl.ELEMENT_ARRAY_BUFFER ? new Uint16Array(arr) : new Float32Array(arr), gl.STATIC_DRAW); return b; };
-      geomCache[name] = { pos: mk(g.pos, gl.ARRAY_BUFFER), uv: mk(g.uv, gl.ARRAY_BUFFER),
+      geomCache[cacheKey] = { pos: mk(g.pos, gl.ARRAY_BUFFER), uv: mk(g.uv, gl.ARRAY_BUFFER),
         norm: mk(g.norm, gl.ARRAY_BUFFER), idx: mk(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length };
     }
-    const g = geomCache[name];
+    const g = geomCache[cacheKey];
     const bind = (buf, attr, size) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       const loc = gl.getAttribLocation(glProg, attr);
       gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0); };
@@ -501,9 +544,13 @@
     fileRow.querySelector('input[type=checkbox]').addEventListener('change', (e) => { S.slim = e.target.checked; requestRender(); });
     skinSec.appendChild(fileRow);
     const userRow = el(`<div style="display:flex;gap:8px;">
-      <input type="text" placeholder="マイクラのユーザー名" style="flex:1;min-width:0;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.15);border-radius:10px;padding:6px 10px;color:#e2e8f0;font-size:13px;">
+      <select style="background:#1e293b;border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:5px;color:#e2e8f0;">
+        <option value="be">統合版</option><option value="je">Java版</option>
+      </select>
+      <input type="text" placeholder="ユーザー名 / ゲーマータグ" style="flex:1;min-width:0;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.15);border-radius:10px;padding:6px 10px;color:#e2e8f0;font-size:13px;">
       <button type="button" class="${btnCls} bg-sky-500/25 text-sky-200 border-sky-400/60">取得</button></div>`);
-    const fetchUser = () => fetchSkinByName(userRow.querySelector('input').value.trim());
+    const fetchUser = () => fetchSkinByName(userRow.querySelector('input').value.trim(),
+      userRow.querySelector('select').value);
     userRow.querySelector('button').addEventListener('click', fetchUser);
     userRow.querySelector('input').addEventListener('keydown', (e) => { if (e.key === 'Enter') fetchUser(); });
     skinSec.appendChild(userRow);
@@ -617,26 +664,37 @@
     img.onerror = () => { URL.revokeObjectURL(url); setStatus('画像を読み込めませんでした'); };
     img.src = url;
   }
-  async function fetchSkinByName(name) {
+  async function fetchSkinByName(name, edition) {
     if (!name) return;
     setStatus(`${name} のスキンを取得中…`);
-    const urls = [
-      `https://minotar.net/skin/${encodeURIComponent(name)}`,
-      `https://crafatar.com/skins/${encodeURIComponent(name)}`,
-    ];
-    for (const url of urls) {
-      try {
-        const res = await fetch(url, { mode: 'cors' });
-        if (!res.ok) continue;
-        const blob = await res.blob();
-        const bmp = await createImageBitmap(blob);
-        if (bmp.width === 64 && (bmp.height === 64 || bmp.height === 32)) {
-          setSkin(normalizeSkin(bmp), name);
-          return;
-        }
-      } catch (e) { /* 次を試す */ }
+    const loadBitmap = async (url) => {
+      const res = await fetch(url, { mode: 'cors' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const bmp = await createImageBitmap(await res.blob());
+      if (bmp.width !== 64 || (bmp.height !== 64 && bmp.height !== 32)) throw new Error('size');
+      return bmp;
+    };
+    try {
+      if (edition === 'be') {
+        // 統合版: ゲーマータグ → XUID → スキン (GeyserMC API)
+        const xuidRes = await fetch(`https://api.geysermc.org/v1/xbox/xuid/${encodeURIComponent(name)}`);
+        const xuidJson = await xuidRes.json();
+        if (!xuidJson.success) throw new Error('xuid');
+        const skinRes = await fetch(`https://api.geysermc.org/v2/skin/${xuidJson.data.xuid}`);
+        const skinJson = await skinRes.json();
+        const tex = JSON.parse(atob(skinJson.value)).textures.SKIN;
+        setSkin(normalizeSkin(await loadBitmap(tex.url)), name);
+        return;
+      }
+      // Java版
+      for (const url of [`https://minotar.net/skin/${encodeURIComponent(name)}`,
+                         `https://crafatar.com/skins/${encodeURIComponent(name)}`]) {
+        try { setSkin(normalizeSkin(await loadBitmap(url)), name); return; } catch (e) { /* 次 */ }
+      }
+      throw new Error('java');
+    } catch (e) {
+      setStatus('取得できませんでした（名前を確認するか、スキンPNGをアップロードしてね）');
     }
-    setStatus('取得できませんでした（名前を確認するか、スキンPNGをアップロードしてね）');
   }
 
   function exportPNG() {
