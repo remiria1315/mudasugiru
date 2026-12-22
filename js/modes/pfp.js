@@ -97,6 +97,7 @@
     selectedBones: [],     // 上級モードの選択中ボーン名
     editorTool: 'move',    // move 移動 / rotate 回転 / scale 拡縮（Blockbench風ギズモ）
     editorGrid: true,      // 上級モードの床グリッド表示
+    backfaceCulling: false, // 裏面カリング（既定OFF=従来通り両面描画）
     shaderPreset: 'none', shaderCode: '', shaderOn: false, shaderError: '',
   };
   let active = false, built = false, raf = 0;
@@ -760,6 +761,7 @@
         if (ep.editorCam) S.editorCam = sanitizeCam(ep.editorCam);
         if (ep.shotCam) S.shotCam = sanitizeCam(ep.shotCam);
         if (typeof ep.shotGuides === 'boolean') S.shotGuides = ep.shotGuides;
+        if (typeof ep.backfaceCulling === 'boolean') S.backfaceCulling = ep.backfaceCulling;
       }
       const sh = JSON.parse(localStorage.getItem(SHADER_KEY) || 'null');
       if (sh) {
@@ -773,7 +775,8 @@
     try {
       localStorage.setItem(EDITOR_PREFS_KEY, JSON.stringify(
         { tool: S.editorTool, grid: S.editorGrid, camView: S.camView,
-          editorCam: S.editorCam, shotCam: S.shotCam, shotGuides: S.shotGuides }));
+          editorCam: S.editorCam, shotCam: S.shotCam, shotGuides: S.shotGuides,
+          backfaceCulling: S.backfaceCulling }));
     } catch (e) {}
   }
   function persistShader() {
@@ -810,7 +813,7 @@
     geo.bones.forEach(b => check(b, new Set([b.name])));
     return hidden;
   }
-  const BONE_LIMITS = { t: [-100, 100], r: [-720, 720], s: [0.01, 10] };
+  const BONE_LIMITS = { t: [-100, 100], r: [-720, 720], s: [-10, 10] }; // 拡縮はマイナス可（鏡映）
   // 複数選択時は同じデルタを足す（数値指定もスライダーもデルタ方式）。
   // ただし親子を同時選択した場合は親（選択内の根）だけに適用する。
   // 子にも足すと親の変換で追従する分と二重になり、深いボーンほど速く動く
@@ -822,7 +825,9 @@
       let changed = 0;
       for (const n of selectedRootBoneNames(names, currentGeo())) {
         const e = getBoneEdit(n, true);
-        const v = Math.max(lo, Math.min(hi, e[field][axis] + delta));
+        let v = Math.max(lo, Math.min(hi, e[field][axis] + delta));
+        // 拡縮の0近傍（0ちょうど以外）は±0.01へ寄せて潰れっぱなしを避ける
+        if (field === 's' && v !== 0 && Math.abs(v) < 0.01) v = Math.sign(v) * 0.01;
         if (v !== e[field][axis]) { e[field][axis] = v; changed++; }
       }
       if (changed) persistBoneEdits();
@@ -1153,6 +1158,13 @@
       gl.uniformMatrix4fv(gl.getUniformLocation(glProg, 'uModel'), false, model);
       gl.uniformMatrix4fv(gl.getUniformLocation(glProg, 'uMVP'), false, M.mul(vp, model));
       gl.uniform3fv(gl.getUniformLocation(glProg, 'uCam'), cam);
+      if (S.backfaceCulling) {
+        // マイナス拡縮（鏡映）で巻き方向が反転するので行列式の符号で合わせる
+        const det = model[0] * (model[5] * model[10] - model[6] * model[9])
+          - model[4] * (model[1] * model[10] - model[2] * model[9])
+          + model[8] * (model[1] * model[6] - model[2] * model[5]);
+        gl.frontFace(det < 0 ? gl.CW : gl.CCW);
+      }
       gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_SHORT, 0);
     }
   }
@@ -1227,6 +1239,8 @@
     gl.viewport(0, 0, W, H);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
+    if (S.backfaceCulling) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); }
+    else gl.disable(gl.CULL_FACE);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
     const targetY = S.crop === 'face' ? 24 : S.crop === 'upper' ? 19 : 14;
@@ -1262,7 +1276,7 @@
     // ポストプロセス
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, W, H);
-    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.frontFace(gl.CCW);
     gl.useProgram(postProg);
     const quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
@@ -1707,7 +1721,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
   let editorShellEl = null, editorViewportEl = null, editorToolbarModesEl = null;
   let editorStatusSlotEl = null, editorSettingsSlotEl = null, editorStatusInfoEl = null;
   let outlinerPanelEl = null, propertiesPanelEl = null, editorToolBtns = {}, editorGridBtn = null;
-  let camViewBtns = {}, shotCamSyncers = [], panToolBtn = null;
+  let camViewBtns = {}, shotCamSyncers = [], panToolBtn = null, cullingBtn = null;
   let panTool = false; // ボタンでトグルするカメラ移動ツール（ドラッグ用）
   let spaceHeld = false; // Space押下中はクリックなし・マウス移動だけでパン
   let simpleWrapEl = null, simpleLeftEl = null, settingsColumnEl = null;
@@ -1746,6 +1760,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       b.setAttribute('aria-pressed', S.editorTool === tool ? 'true' : 'false');
     }
     if (editorGridBtn) editorGridBtn.setAttribute('aria-pressed', S.editorGrid ? 'true' : 'false');
+    if (cullingBtn) cullingBtn.setAttribute('aria-pressed', S.backfaceCulling ? 'true' : 'false');
     if (panToolBtn) panToolBtn.setAttribute('aria-pressed', panTool ? 'true' : 'false');
     for (const [view, b] of Object.entries(camViewBtns)) {
       b.setAttribute('aria-pressed', S.camView === view ? 'true' : 'false');
@@ -1927,7 +1942,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     properties.appendChild(resetRow);
     // 移動/回転/拡縮 × XYZ: スライダー + 数値指定（どちらもデルタ方式）
     boneEditorRows = [];
-    const FIELDS = [['t', '移動', -20, 20, 0.1], ['r', '回転°', -180, 180, 1], ['s', '拡縮', 0, 3, 0.01]];
+    const FIELDS = [['t', '移動', -20, 20, 0.1], ['r', '回転°', -180, 180, 1], ['s', '拡縮', -3, 3, 0.01]];
     const AXIS_COLORS = ['#f43f5e', '#22c55e', '#3b82f6'];
     for (const [field, label, min, max, step] of FIELDS) {
       const group = el(`<div class="pfp-transform-group"><div class="pfp-transform-title">${label}</div></div>`);
@@ -1935,7 +1950,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
         const rowEl = el(`<label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--pfp-label);">
           <span style="width:18px;flex:none;font-weight:800;color:${AXIS_COLORS[axis]};">${'XYZ'[axis]}</span>
           <input type="range" min="${min}" max="${max}" step="${step}" style="flex:1;min-width:0;accent-color:${AXIS_COLORS[axis]};">
-          <input type="number" step="${step}" style="width:66px;flex:none;border-radius:8px;padding:3px 6px;font-size:12px;background:var(--pfp-input-bg);border:1px solid var(--pfp-input-border);color:var(--pfp-input-text);"></label>`);
+          <input type="number" step="${step}" ${field === 's' ? 'min="-10" max="10"' : ''} style="width:66px;flex:none;border-radius:8px;padding:3px 6px;font-size:12px;background:var(--pfp-input-bg);border:1px solid var(--pfp-input-border);color:var(--pfp-input-text);"></label>`);
         const range = rowEl.querySelector('input[type=range]');
         const num = rowEl.querySelector('input[type=number]');
         const row = { field, axis, range, num, prev: parseFloat(range.value) };
@@ -2105,6 +2120,12 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       S.editorGrid = !S.editorGrid; persistEditorPrefs(); syncEditorChrome(); requestRender();
     });
     editorToolsEl.appendChild(editorGridBtn);
+    cullingBtn = el(`<button type="button" class="${btnCls} pfp-btn pfp-tool-btn" aria-pressed="false" title="裏面を描画しない（書き出しにも反映）。既定OFF">裏面カリング</button>`);
+    cullingBtn.addEventListener('click', () => {
+      S.backfaceCulling = !S.backfaceCulling;
+      persistEditorPrefs(); syncEditorChrome(); requestRender();
+    });
+    editorToolsEl.appendChild(cullingBtn);
     const mkEditorBtn = (label, fn) => {
       const b = el(`<button type="button" class="${btnCls} pfp-btn">${label}</button>`);
       b.addEventListener('click', fn); editorToolsEl.appendChild(b);
@@ -2666,7 +2687,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       editorGizmo, editorGizmoHit, gizmoDragDelta, applyEditorGizmoDrag,
       pickBoneAt, selectedRootBoneNames, setEditorView: (v) => { editorView = v; }, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, applyBoneWorldDelta, setBoneVisible, resetBones, undoBoneEdits, redoBoneEdits, beginBoneHistory, endBoneHistory, historySizes: () => ({ undo: undoStack.length, redo: redoStack.length }), validateShaderCode, compileShaderProgram, SHADER_PRESETS, M, eulerMat, pivotMat, cubePivot, cubeWorldMatrix, transformPoint,
       defaultCam, sanitizeCam, activeCam, resolveRenderCam, cameraBasis, panCamera,
-      CAM_PITCH_MAX, clampCamPitch, wrapCamYaw, setPanTool, getPanTool: () => panTool, getSpaceHeld: () => spaceHeld,
+      CAM_PITCH_MAX, clampCamPitch, wrapCamYaw, BONE_LIMITS, setPanTool, getPanTool: () => panTool, getSpaceHeld: () => spaceHeld,
       editorCamPivot: () => editorView ? editorView.pivotModel : null },
   };
 })();
