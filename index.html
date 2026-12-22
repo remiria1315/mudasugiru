@@ -38,10 +38,41 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>無駄すぎるやつ</title>
+  <script>
+    /* テーマFOUC対策: 描画前に保存済みテーマ > prefers-color-scheme で決める。
+       以前はapp.js（末尾）までdark固定で、ライト環境で一瞬黒く光っていた。 */
+    (function () {
+      var light = false;
+      try {
+        var stored = localStorage.getItem('muda-theme');
+        light = stored ? stored === 'light'
+          : !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+      } catch (e) { /* ignore */ }
+      var root = document.documentElement;
+      root.classList.toggle('light-theme', light);
+      root.dataset.theme = light ? 'light' : 'dark';
+      root.style.colorScheme = light ? 'light' : 'dark';
+      root.style.background = light ? '#ffffff' : '#090b10';
+    })();
+  </script>
+  <style>
+    /* Tailwind CDN / style.css 読み込み前の一瞬もテーマ色で塗る（リフロー・白/黒フラッシュ防止） */
+    html { background: #090b10; color-scheme: dark; }
+    html.light-theme { background: #ffffff; color-scheme: light; }
+    body { margin: 0; background: #090b10; color: #e5e7eb; }
+    html.light-theme body { background: #ffffff; color: #0f172a; }
+    #canvas-wrap { background: linear-gradient(to bottom, #10141f, #07090e); }
+    html.light-theme #canvas-wrap { background: linear-gradient(to bottom, #ffffff, #f8fafc); }
+  </style>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <link type="text/css" rel="stylesheet" href="css/style.css?v=keyano-20261212b">
 </head>
 <body class="h-[100dvh] w-screen overflow-hidden relative select-none">
+  <script>
+    /* headで決めたテーマをbodyへ即同期（既存CSSは body.light-theme 前提） */
+    document.body.classList.toggle('light-theme',
+      document.documentElement.classList.contains('light-theme'));
+  </script>
 
   <div id="canvas-wrap" class="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-[#10141f] to-[#07090e]">
     <canvas id="sim-canvas" class="w-full h-full cursor-pointer"></canvas>
@@ -95,6 +126,16 @@
       </button>
     </div>
   </header>
+  <script>
+    /* テーマ表示ラベルも初期描画前に合わせる（app.js待ちで「黒」→「白」と変わらないように） */
+    (function () {
+      var light = document.documentElement.classList.contains('light-theme');
+      var label = document.getElementById('theme-label');
+      if (label) label.textContent = light ? '白' : '黒';
+      var btn = document.getElementById('btn-theme-settings');
+      if (btn) btn.textContent = light ? 'ON' : 'OFF';
+    })();
+  </script>
 
   <!-- ===== モード別UI（modes/*.html がソース。追加時は registry.js に登録） ===== -->
   <div id="mode-panels">

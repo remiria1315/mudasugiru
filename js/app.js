@@ -2322,9 +2322,16 @@ let SIM_W = 500;
         initParticles();
       });
 
-      function applyTheme(light) {
+      function applyTheme(light, persist) {
         isLightTheme = light;
+        document.documentElement.classList.toggle('light-theme', isLightTheme);
+        document.documentElement.dataset.theme = isLightTheme ? 'light' : 'dark';
+        document.documentElement.style.colorScheme = isLightTheme ? 'light' : 'dark';
+        document.documentElement.style.background = isLightTheme ? '#ffffff' : '#090b10';
         document.body.classList.toggle('light-theme', isLightTheme);
+        if (persist) {
+          try { localStorage.setItem('muda-theme', isLightTheme ? 'light' : 'dark'); } catch (e) {}
+        }
         document.getElementById('theme-label').textContent = isLightTheme ? '白' : '黒';
         const btnTS = document.getElementById('btn-theme-settings');
         btnTS.textContent = isLightTheme ? 'ON' : 'OFF';
@@ -2333,14 +2340,20 @@ let SIM_W = 500;
           : 'px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-semibold text-slate-300 cursor-pointer';
       }
 
+      // 初期テーマはheadのインラインscriptが描画前に決定済み（保存済み > prefers-color-scheme）。
+      // ここではその結果を引き継ぐだけにして、読み込み中のテーマ反転・リフローを起こさない。
       const colorSchemeQuery = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)');
+      applyTheme(document.documentElement.classList.contains('light-theme'));
       if (colorSchemeQuery) {
-        applyTheme(colorSchemeQuery.matches);
-        colorSchemeQuery.addEventListener('change', (e) => applyTheme(e.matches));
+        colorSchemeQuery.addEventListener('change', (e) => {
+          let stored = null;
+          try { stored = localStorage.getItem('muda-theme'); } catch (err) {}
+          if (!stored) applyTheme(e.matches); // 手動選択が無いときだけOS設定に追従
+        });
       }
 
-      document.getElementById('btn-theme').addEventListener('click', () => applyTheme(!isLightTheme));
-      document.getElementById('btn-theme-settings').addEventListener('click', () => applyTheme(!isLightTheme));
+      document.getElementById('btn-theme').addEventListener('click', () => applyTheme(!isLightTheme, true));
+      document.getElementById('btn-theme-settings').addEventListener('click', () => applyTheme(!isLightTheme, true));
 
       function bindBackendButtons() {
         const cpuBtn = document.getElementById('btn-backend-cpu');
