@@ -655,6 +655,70 @@
   function persistBoneEdits() {
     try { localStorage.setItem(BONE_EDITS_KEY, JSON.stringify(S.boneEdits)); } catch (e) {}
   }
+  /* ---------- 上級モード: Undo/Redo（ボーン編集履歴） ----------
+     モデル別の編集スナップショットを積む。ギズモ/スライダーのドラッグは
+     begin〜end のトランザクションで1回分にまとめ、数値・表示・リセットは
+     1操作=1履歴。Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z とツールバーボタン。 */
+  const HISTORY_LIMIT = 100;
+  let undoStack = [], redoStack = [], histTx = null;
+  let undoBtnEl = null, redoBtnEl = null;
+  function snapshotBoneEdits(mk) {
+    return JSON.parse(JSON.stringify(S.boneEdits[mk] || {}));
+  }
+  function syncHistoryButtons() {
+    if (undoBtnEl) undoBtnEl.disabled = !undoStack.length;
+    if (redoBtnEl) redoBtnEl.disabled = !redoStack.length;
+  }
+  function recordBoneHistory(mk, before) {
+    const after = snapshotBoneEdits(mk);
+    if (JSON.stringify(before) === JSON.stringify(after)) return false;
+    undoStack.push({ mk, before, after });
+    if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
+    redoStack = [];
+    syncHistoryButtons();
+    return true;
+  }
+  function beginBoneHistory() {
+    if (histTx) return;
+    const mk = modelKey();
+    histTx = { mk, before: snapshotBoneEdits(mk) };
+  }
+  function endBoneHistory() {
+    if (!histTx) return false;
+    const tx = histTx; histTx = null;
+    return recordBoneHistory(tx.mk, tx.before);
+  }
+  // トランザクション外の単発編集を1履歴として記録する
+  function withBoneHistory(fn) {
+    if (histTx) return fn();
+    const mk = modelKey(), before = snapshotBoneEdits(mk);
+    const r = fn();
+    recordBoneHistory(mk, before);
+    return r;
+  }
+  function restoreBoneEdits(mk, snap) {
+    S.boneEdits[mk] = JSON.parse(JSON.stringify(snap));
+    persistBoneEdits();
+    syncBoneEditor();
+    requestRender();
+    syncHistoryButtons();
+  }
+  function undoBoneEdits() {
+    endBoneHistory(); // ドラッグ途中の分も確定してから戻す
+    const entry = undoStack.pop();
+    if (!entry) { syncHistoryButtons(); return false; }
+    redoStack.push(entry);
+    restoreBoneEdits(entry.mk, entry.before);
+    return true;
+  }
+  function redoBoneEdits() {
+    endBoneHistory();
+    const entry = redoStack.pop();
+    if (!entry) { syncHistoryButtons(); return false; }
+    undoStack.push(entry);
+    restoreBoneEdits(entry.mk, entry.after);
+    return true;
+  }
   function restoreAdvanced() {
     try {
       const u = localStorage.getItem(UI_MODE_KEY);
@@ -715,27 +779,36 @@
     return hidden;
   }
   const BONE_LIMITS = { t: [-100, 100], r: [-720, 720], s: [0.01, 10] };
-  // 複数選択時は全員に同じデルタを足す（数値指定もスライダーもデルタ方式）
+  // 複数選択時は同じデルタを足す（数値指定もスライダーもデルタ方式）。
+  // ただし親子を同時選択した場合は親（選択内の根）だけに適用する。
+  // 子にも足すと親の変換で追従する分と二重になり、深いボーンほど速く動く
+  // （全選択で移動すると頭だけ何倍も動く謎バグの原因はこれ）。
   function applyBoneDelta(names, field, axis, delta) {
     if (!delta || !names.length) return 0;
-    const [lo, hi] = BONE_LIMITS[field];
-    let changed = 0;
-    for (const n of names) {
-      const e = getBoneEdit(n, true);
-      const v = Math.max(lo, Math.min(hi, e[field][axis] + delta));
-      if (v !== e[field][axis]) { e[field][axis] = v; changed++; }
-    }
-    if (changed) persistBoneEdits();
-    return changed;
+    return withBoneHistory(() => {
+      const [lo, hi] = BONE_LIMITS[field];
+      let changed = 0;
+      for (const n of selectedRootBoneNames(names, currentGeo())) {
+        const e = getBoneEdit(n, true);
+        const v = Math.max(lo, Math.min(hi, e[field][axis] + delta));
+        if (v !== e[field][axis]) { e[field][axis] = v; changed++; }
+      }
+      if (changed) persistBoneEdits();
+      return changed;
+    });
   }
   function setBoneVisible(names, vis) {
-    for (const n of names) getBoneEdit(n, true).visible = vis;
-    persistBoneEdits();
+    withBoneHistory(() => {
+      for (const n of names) getBoneEdit(n, true).visible = vis;
+      persistBoneEdits();
+    });
   }
   function resetBones(names) {
-    const all = S.boneEdits[modelKey()];
-    if (all) for (const n of names) delete all[n];
-    persistBoneEdits();
+    withBoneHistory(() => {
+      const all = S.boneEdits[modelKey()];
+      if (all) for (const n of names) delete all[n];
+      persistBoneEdits();
+    });
   }
 
   /* ---------- 上級モード: ビューポート幾何（グリッド/選択枠/ギズモ/ピック） ----------
@@ -900,23 +973,25 @@
   // ワールド空間の移動量を各ボーンの親空間へ変換して足す。
   // 親子を同時選択した場合は親だけ動かし、子は追従させる（二重移動防止）。
   function applyBoneWorldDelta(names, vector) {
-    const ctx = computeBoneWorldMatrices();
-    const roots = selectedRootBoneNames(names, ctx.geo);
-    let changed = 0;
-    for (const name of roots) {
-      const bone = ctx.byName[name];
-      if (!bone) continue;
-      const parentWorld = bone.parent && ctx.world[bone.parent]
-        ? ctx.world[bone.parent] : M.ident();
-      const local = inverseLinearVector(parentWorld, vector);
-      const e = getBoneEdit(name, true), [lo, hi] = BONE_LIMITS.t;
-      for (let i = 0; i < 3; i++) {
-        const v = Math.max(lo, Math.min(hi, e.t[i] + local[i]));
-        if (v !== e.t[i]) { e.t[i] = v; changed++; }
+    return withBoneHistory(() => {
+      const ctx = computeBoneWorldMatrices();
+      const roots = selectedRootBoneNames(names, ctx.geo);
+      let changed = 0;
+      for (const name of roots) {
+        const bone = ctx.byName[name];
+        if (!bone) continue;
+        const parentWorld = bone.parent && ctx.world[bone.parent]
+          ? ctx.world[bone.parent] : M.ident();
+        const local = inverseLinearVector(parentWorld, vector);
+        const e = getBoneEdit(name, true), [lo, hi] = BONE_LIMITS.t;
+        for (let i = 0; i < 3; i++) {
+          const v = Math.max(lo, Math.min(hi, e.t[i] + local[i]));
+          if (v !== e.t[i]) { e.t[i] = v; changed++; }
+        }
       }
-    }
-    if (changed) persistBoneEdits();
-    return changed;
+      if (changed) persistBoneEdits();
+      return changed;
+    });
   }
   function applyEditorGizmoDrag(hit, dx, dy) {
     if (!hit || !S.selectedBones.length) return 0;
@@ -1602,9 +1677,11 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
         ? `選択中: ${sel.join(', ')}（${sel.length}）/ モデル: ${currentGeo().name}`
         : 'ボーン未選択（クリック / Ctrl+クリック複数 / Shift+クリック範囲）';
     }
-    const first = sel.length ? (getBoneEdit(sel[0], false) || defaultBoneEdit()) : null;
+    // 親子同時選択では親（根）だけが編集対象なので、表示値も根基準にする
+    const roots = sel.length ? selectedRootBoneNames(sel, currentGeo()) : [];
+    const first = roots.length ? (getBoneEdit(roots[0], false) || defaultBoneEdit()) : null;
     for (const row of boneEditorRows) {
-      const vals = sel.map(n => (getBoneEdit(n, false) || defaultBoneEdit())[row.field][row.axis]);
+      const vals = roots.map(n => (getBoneEdit(n, false) || defaultBoneEdit())[row.field][row.axis]);
       const mixed = vals.some(v => v !== vals[0]);
       if (row !== exceptRow && first) {
         row.range.value = Math.max(parseFloat(row.range.min),
@@ -1654,7 +1731,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     properties.appendChild(el(`<div class="pfp-panel-title">プロパティ</div>`));
     boneSelInfoEl = el(`<div style="font-size:11px;color:var(--pfp-label);word-break:break-all;"></div>`);
     properties.appendChild(boneSelInfoEl);
-    properties.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">移動・回転・拡縮はスライダー、数値、ビューポートのギズモで編集できます。複数選択時は変化分が全員に足され、編集はモデル別に保存されます（2D正面には未反映）。</div>`));
+    properties.appendChild(el(`<div style="font-size:11px;color:var(--pfp-hint);">移動・回転・拡縮はスライダー、数値、ビューポートのギズモで編集できます。複数選択時は変化分が全員に足されます（親子同時選択では親だけに適用され子は追従）。Ctrl+Zで元に戻す / Ctrl+Yでやり直し。編集はモデル別に保存されます（2D正面には未反映）。</div>`));
     const visRow = el(`<label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--pfp-label);">
       <input type="checkbox" checked style="accent-color:#22c55e;"> 表示する（選択中すべて。親を消すと子も消えます）</label>`);
     boneVisCb = visRow.querySelector('input');
@@ -1687,6 +1764,11 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
         const range = rowEl.querySelector('input[type=range]');
         const num = rowEl.querySelector('input[type=number]');
         const row = { field, axis, range, num, prev: parseFloat(range.value) };
+        // スライダーのドラッグ全体でUndo 1回分にまとめる
+        range.addEventListener('pointerdown', beginBoneHistory);
+        range.addEventListener('keydown', beginBoneHistory);
+        range.addEventListener('change', endBoneHistory);
+        range.addEventListener('blur', endBoneHistory);
         range.addEventListener('input', () => {
           const v = parseFloat(range.value);
           const delta = v - row.prev; row.prev = v;
@@ -1696,7 +1778,8 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
         num.addEventListener('change', () => {
           const v = parseFloat(num.value);
           if (!S.selectedBones.length || Number.isNaN(v)) { syncBoneEditor(); return; }
-          const first = (getBoneEdit(S.selectedBones[0], false) || defaultBoneEdit())[field][axis];
+          const roots = selectedRootBoneNames(S.selectedBones, currentGeo());
+          const first = (getBoneEdit(roots[0], false) || defaultBoneEdit())[field][axis];
           applyBoneDelta(S.selectedBones, field, axis, v - first);
           syncBoneEditor(); requestRender();
         });
@@ -1809,7 +1892,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       </div>
       <div class="pfp-editor-status">
         <span class="pfp-editor-status-slot"></span>
-        <span>ドラッグ: カメラ回転 / ギズモ: 軸ドラッグ / クリック: ボーン選択 / G・R・S: ツール切替</span>
+        <span>ドラッグ: カメラ回転 / ギズモ: 軸ドラッグ / クリック: ボーン選択 / G・R・S: ツール切替 / Ctrl+Z・Y: Undo・Redo</span>
         <span class="pfp-editor-status-info"></span>
       </div>
       <div class="pfp-editor-settings">
@@ -1841,15 +1924,32 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       b.addEventListener('click', fn); editorToolsEl.appendChild(b);
     };
     mkEditorBtn('選択リセット', () => { resetBones(S.selectedBones); syncBoneEditor(); requestRender(); });
+    undoBtnEl = el(`<button type="button" class="${btnCls} pfp-btn" title="Ctrl+Z" disabled>↶ 元に戻す</button>`);
+    undoBtnEl.addEventListener('click', () => undoBoneEdits());
+    editorToolsEl.appendChild(undoBtnEl);
+    redoBtnEl = el(`<button type="button" class="${btnCls} pfp-btn" title="Ctrl+Y / Ctrl+Shift+Z" disabled>↷ やり直し</button>`);
+    redoBtnEl.addEventListener('click', () => redoBoneEdits());
+    editorToolsEl.appendChild(redoBtnEl);
+    syncHistoryButtons();
     mkEditorBtn('カメラリセット', () => {
       S.yaw = -0.5; S.pitch = 0.18; S.dist = 46; S.scale = 1; S.offX = 0; S.offY = 0;
       syncers.forEach(f => f()); syncEditorChrome(); requestRender();
     });
     document.addEventListener('keydown', (e) => {
-      if (!active || S.uiMode !== 'advanced' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!active || S.uiMode !== 'advanced') return;
       const t = e.target;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' ||
-        t.tagName === 'SELECT' || t.isContentEditable)) return;
+      // テキスト入力中はブラウザ標準のUndo（シェーダー/数値欄）を邪魔しない
+      const typing = t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' ||
+        t.isContentEditable ||
+        (t.tagName === 'INPUT' && !['range', 'checkbox', 'button'].includes(t.type)));
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (typing) return;
+        const k = e.key.toLowerCase();
+        if (k === 'z' && !e.shiftKey) { e.preventDefault(); undoBoneEdits(); }
+        else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redoBoneEdits(); }
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || typing) return;
       const tool = { g: 'move', r: 'rotate', s: 'scale' }[e.key.toLowerCase()];
       if (tool) setEditorTool(tool);
     });
@@ -1868,6 +1968,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
       if (S.uiMode === 'advanced' && S.mode === '3d') {
         gizmoHit = editorGizmoHit(pt.x, pt.y, 512, e.pointerType === 'touch' ? 22 : 13);
       }
+      if (gizmoHit) beginBoneHistory(); // ギズモドラッグ全体でUndo 1回分
       drag = { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY,
         moved: 0, gizmoHit, point: pt };
       stage.setPointerCapture(e.pointerId);
@@ -1904,6 +2005,7 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     });
     const endDrag = (e, cancelled) => {
       if (!drag) return;
+      if (drag.gizmoHit) endBoneHistory();
       const wasClick = !cancelled && !drag.gizmoHit && drag.moved < 5 &&
         S.uiMode === 'advanced' && S.mode === '3d';
       const pt = stagePoint(e);
@@ -2247,6 +2349,6 @@ body.light-theme #pfp-panel .pfp-bone-list{background:rgba(255,255,255,.45);}
     _test: { httpsUrl, PARTS, FRONT2D, FRONT2D_STD, FRONT2D_SLIM, faceUV, cropRect, boxGeometry, normalizeSkin, loadDefaultSkin, DEFAULT_SKIN_DATA_URL, S, D_PLAYER_GEO, STEVE_GEO, ALEX_GEO, parseGeo, currentGeo, geoCubeGeometry, GAMEBOY_PALETTE, gameboyQuantize, drawFrame, compositePost, modelKey,
       computeBoneWorldMatrices, selectedBoneGeometry, projectEditorPoint,
       editorGizmo, editorGizmoHit, gizmoDragDelta, applyEditorGizmoDrag,
-      pickBoneAt, selectedRootBoneNames, setEditorView: (v) => { editorView = v; }, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, setBoneVisible, resetBones, validateShaderCode, compileShaderProgram, SHADER_PRESETS, M },
+      pickBoneAt, selectedRootBoneNames, setEditorView: (v) => { editorView = v; }, getBoneEdit, isBoneEdited, boneLocalMat, hiddenBoneNames, applyBoneDelta, applyBoneWorldDelta, setBoneVisible, resetBones, undoBoneEdits, redoBoneEdits, beginBoneHistory, endBoneHistory, historySizes: () => ({ undo: undoStack.length, redo: redoStack.length }), validateShaderCode, compileShaderProgram, SHADER_PRESETS, M },
   };
 })();
