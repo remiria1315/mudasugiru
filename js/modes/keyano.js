@@ -94,6 +94,64 @@
     const oct = 4 + Math.floor(semis / 12);
     return CHROM[((semis % 12) + 12) % 12] + oct;
   }
+  // 音名表示: CDE / ドレミ / ハニホヘトイロ / ローマ数字（度数・コード）
+  const DOREMI = ["ド","ド#","レ","レ#","ミ","ファ","ファ#","ソ","ソ#","ラ","ラ#","シ"];
+  const IROHA = ["ハ","ハ#","ニ","ニ#","ホ","ヘ","ヘ#","ト","ト#","イ","イ#","ロ"];
+  const ROMAN = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV"];
+  const NOTE_NAME_STYLES = ["cde","doremi","iroha","roman"];
+  let noteNameStyle = "cde";
+  let noteNameUi = null;
+  function romanDegree(st, semis, degreeIdx) {
+    if (degreeIdx != null && degreeIdx >= 1) {
+      const len = st ? scaleOf(st).length : 7;
+      const deg = ((degreeIdx - 1) % len) + 1;
+      const oct = Math.floor((degreeIdx - 1) / len);
+      return ROMAN[deg - 1] + (oct > 0 ? "'".repeat(oct) : "");
+    }
+    const tr = st ? st.transpose : 0;
+    const rel = ((semis - tr) % 12 + 12) % 12;
+    if (st) {
+      const i = scaleOf(st).indexOf(rel);
+      if (i >= 0) return ROMAN[i];
+    }
+    return ["I","♭II","II","♭III","III","IV","♭V","V","♭VI","VI","♭VII","VII"][rel];
+  }
+  function displayName(semis, st, degreeIdx) {
+    const pc = ((semis % 12) + 12) % 12;
+    const oct = 4 + Math.floor(semis / 12);
+    if (noteNameStyle === "doremi") return DOREMI[pc] + oct;
+    if (noteNameStyle === "iroha") return IROHA[pc] + oct;
+    if (noteNameStyle === "roman") return romanDegree(st, semis, degreeIdx);
+    return nameOf(semis);
+  }
+  // 和音のローマ数字表記: I / ii / V7 / vi7 / vii° / III7（緑のみ）等
+  function romanChordLabel(st, idx, green) {
+    if (idx === 0) return green ? "III7" : "";
+    const root = semisOf(st, idx);
+    const third = semisOf(st, idx + 2) - root;
+    const fifth = semisOf(st, idx + 4) - root;
+    const seventh = green ? semisOf(st, idx + 6) - root : null;
+    let base = ROMAN[((idx - 1) % 7)];
+    const minor = third <= 3;
+    if (minor) base = base.toLowerCase();
+    let suffix = "";
+    if (fifth <= 6 && minor) suffix = "°";
+    else if (fifth >= 8) suffix = "+";
+    if (seventh != null) {
+      if (suffix === "°") suffix = seventh <= 9 ? "°7" : "ø7";
+      else if (seventh >= 11) suffix += "M7";
+      else suffix += "7";
+    }
+    return base + suffix;
+  }
+  function setNoteNameStyle(style, persist) {
+    noteNameStyle = NOTE_NAME_STYLES.includes(style) ? style : "cde";
+    if (noteNameUi) noteNameUi.value = noteNameStyle;
+    sets.forEach(st => { if (st.el) { rebuildKb(st); show(st); } });
+    if (persist) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(currentData())); } catch (e) {}
+    }
+  }
   function calcIdx(st) {
     let v = 0;
     for (let i = 0; i < 3; i++) if (st.held[i]) v += BIT_WEIGHT[i];
@@ -637,6 +695,8 @@
   function applyData(d) {
     if (typeof d.volume === "number") setVolume(d.volume, false);
     if (typeof d.release === "number") setRelease(d.release, false);
+    if (typeof d.noteNameStyle === "string") noteNameStyle = NOTE_NAME_STYLES.includes(d.noteNameStyle) ? d.noteNameStyle : "cde";
+    if (noteNameUi) noteNameUi.value = noteNameStyle;
     setNumSets(Number(d.numSets) || 1);
     const legacyScore = typeof d.score === "string" ? d.score : null; // 旧形式（楽譜が1つ）
     (d.sets || []).slice(0, numSets).forEach((s, i) => {
@@ -660,6 +720,7 @@
       numSets,
       volume: volumePct,
       release: releaseSec,
+      noteNameStyle,
       sets: sets.map(st => ({
         scale: st.scale,
         transpose: st.transpose,
@@ -1641,7 +1702,7 @@
       d.dataset.idx = n;
       d.dataset.semis = semisOf(st, n);
       d.style.cssText = "flex:0 0 34px;height:90px;background:#fff;border:1px solid #94a3b8;border-radius:0 0 6px 6px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px;font-size:11px;color:#1e293b;box-sizing:border-box;transition:background .05s;";
-      d.textContent = nameOf(semisOf(st, n));
+      d.textContent = displayName(semisOf(st, n), st, n >= 1 ? n : null);
       kb.appendChild(d);
     }
   }
@@ -1662,7 +1723,9 @@
       ? "0b" + bin + (bitsIdx(st) === 0 && st.held[3] ? " 緑のみ = III7" : " = " + bitsIdx(st) + "度" + (st.held[3] && bitsIdx(st) ? " + 七の音" : "")) + "（和音）"
       : "0b" + bin + " = " + (idx - (st.held[3] ? len : 0)) + (st.held[3] ? " + 1オクターブ" : "");
     const noteEl = st.el.querySelector(".kp-note");
-    noteEl.textContent = semis.map(nameOf).join(" ");
+    noteEl.textContent = (st.chord && noteNameStyle === "roman" && semis.length)
+      ? romanChordLabel(st, bitsIdx(st), st.held[3])
+      : semis.map(semi => displayName(semi, st)).join(" ");
     noteEl.style.fontSize = semis.length > 1 ? "20px" : "26px";
     st.el.querySelectorAll(".kp-kb > div").forEach(d => {
       const on = semis.includes(Number(d.dataset.semis));
@@ -4256,6 +4319,7 @@
     // 譜面・譜面ストア・キー割り当て・スケール等は触らない。
     setVolume(100, false);
     setRelease(0.3, false);
+    setNoteNameStyle("cde", false);
     setLiteForced(false);
     const liteCb = document.querySelector(".kp-lite-cb");
     if (liteCb) liteCb.checked = false;
@@ -4323,6 +4387,21 @@
     const dispSub = document.createElement("h4");
     dispSub.className = "kp-sub-title kp-ink"; dispSub.textContent = "表示";
     setSec.appendChild(dispSub);
+    const nameRow = document.createElement("label");
+    nameRow.className = "kp-notename-row kp-sub";
+    nameRow.style.cssText = "display:flex;gap:8px;align-items:center;font-size:13px;";
+    nameRow.appendChild(document.createTextNode("音名表示 "));
+    const nameSel = document.createElement("select");
+    nameSel.className = "kp-notename-sel";
+    [["cde","CDE（C4・D4…）"],["doremi","ドレミ"],["iroha","ハニホヘトイロ"],["roman","ローマ数字（I・V7…）"]].forEach(([v,t]) => {
+      const o = document.createElement("option"); o.value = v; o.textContent = t; nameSel.appendChild(o);
+    });
+    nameSel.value = noteNameStyle;
+    nameSel.title = "鍵盤と現在の音／コードの表示形式。ローマ数字は主音からの度数（和音はI・ii・V7等）";
+    nameSel.addEventListener("change", () => setNoteNameStyle(nameSel.value, true));
+    nameRow.appendChild(nameSel);
+    noteNameUi = nameSel;
+    setSec.appendChild(nameRow);
     const dispNote = document.createElement("div");
     dispNote.className = "kp-sub kp-settings-note";
     dispNote.textContent = "軽量描画は譜面ストア欄のチェックで切り替え（Ctrl+M: mini / Ctrl+I: MIDI出力モード）";
@@ -4627,7 +4706,7 @@
     frame() {},
     _test: { getCursor: () => sharedCursor, loadScoreStore, loadScoreEntry, currentData, followCheck, parseScore, annotateTies, parseMini, applyMini, isMini: () => mini, parseMidiOutMode, isMidiOutMode: () => midiOutMode,
       beatState: () => ({ latched: beatLatched, latchedCursor: beatLatchedCursor, queued: beatQueuedCursor, timer: beatTimer !== null }),
-      getVolume: () => volumePct, setVolume,
+      getVolume: () => volumePct, setVolume, displayName, romanChordLabel, setNoteNameStyle, getNoteNameStyle: () => noteNameStyle,
       getLite: () => ({ forced: liteForced, level: liteLevel }), setLiteForced, initialLiteLevel, getWorkerCount: () => playback ? playback.targets.filter(t => t.worker).length : 0, workerSrc: SET_WORKER_SRC,
       getRelease: () => releaseSec, setRelease,
       liveVoiceCount: () => liveVoices.size,
