@@ -27,6 +27,25 @@
   };
   const SCALE_NAMES = Object.keys(SCALES);
   const CHROM = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+  // 調名（主音のピッチクラス順）。移調値は従来通り半音数で保存し、UIだけ調名で選ぶ。
+  const KEY_NAMES_MAJOR = ["ハ長調","嬰ハ長調","ニ長調","変ホ長調","ホ長調","ヘ長調","嬰ヘ長調","ト長調","変イ長調","イ長調","変ロ長調","ロ長調"];
+  const KEY_NAMES_MINOR = ["ハ短調","嬰ハ短調","ニ短調","変ホ短調","ホ短調","ヘ短調","嬰ヘ短調","ト短調","嬰ト短調","イ短調","変ロ短調","ロ短調"];
+  const MINOR_SCALES = ["ナチュラルマイナー","ハーモニックマイナー","メロディックマイナー","ペンタトニック マイナー"];
+  function keySelectValue(st) {
+    const pc = ((st.transpose % 12) + 12) % 12;
+    return (MINOR_SCALES.includes(st.scale) ? "m" : "M") + pc;
+  }
+  // 同じ主音でもオクターブ違いがありうる（例: 移調-10はニ長調の1オクターブ下）。
+  // 基本は主音の半音数そのまま（ト長調=+7）。ただし低音域のセット（移調-6以下）は
+  // 1オクターブ下のままにし、同じ調を選び直しても音域が跳ばないようにする。
+  function transposeForKeyPc(pc, current) {
+    if (((current % 12) + 12) % 12 === pc) return current;
+    return current <= -6 && pc > 0 ? pc - 12 : pc;
+  }
+  function syncKeyUi(st) {
+    if (st.tr) st.tr.value = keySelectValue(st);
+    if (st.trVal) st.trVal.textContent = "(" + (st.transpose > 0 ? "+" : "") + st.transpose + ")";
+  }
   const LABELS = ["ビット 1","ビット 2","ビット 4","+1オクターブ"];
   const BIT_WEIGHT = [1, 2, 4];
   const BASE = 261.63;
@@ -1561,7 +1580,7 @@
   function applyToUi(st) {
     st.sel.value = st.scale;
     if (st.modeSel) st.modeSel.value = st.chord ? "chord" : "melody";
-    st.tr.value = st.transpose;
+    syncKeyUi(st);
     st.el.querySelectorAll(".kp-mapInp").forEach((inp, k) => { inp.value = st.map[k]; });
     rebuildKb(st);
     refreshLabels(st);
@@ -1645,19 +1664,37 @@
       head.innerHTML = "<div class='kp-ink' style='font-size:15px;font-weight:500;'>セット " + (s + 1) + "</div>";
       const sel = document.createElement("select");
       SCALE_NAMES.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; sel.appendChild(o); });
-      sel.addEventListener("change", e => { st.scale = e.target.value; rebuildKb(st); show(st); });
-      const tr = document.createElement("input");
-      tr.type = "number"; tr.min = -12; tr.max = 12; tr.value = st.transpose; tr.style.cssText = "width:48px;";
+      sel.addEventListener("change", e => { st.scale = e.target.value; syncKeyUi(st); rebuildKb(st); show(st); });
+      const tr = document.createElement("select");
+      tr.title = "調（主音）。長調を選ぶとメジャー、短調を選ぶとナチュラルマイナーになります。括弧内は移調の半音数";
+      [["長調", "M", KEY_NAMES_MAJOR], ["短調", "m", KEY_NAMES_MINOR]].forEach(([groupLabel, prefix, names]) => {
+        const group = document.createElement("optgroup");
+        group.label = groupLabel;
+        names.forEach((name, pc) => {
+          const o = document.createElement("option");
+          o.value = prefix + pc;
+          o.textContent = name;
+          group.appendChild(o);
+        });
+        tr.appendChild(group);
+      });
       tr.addEventListener("change", e => {
-        let v = parseInt(e.target.value, 10); if (isNaN(v)) v = 0;
-        st.transpose = Math.min(12, Math.max(-12, v)); e.target.value = st.transpose; rebuildKb(st); show(st);
+        const minor = e.target.value[0] === "m";
+        const pc = parseInt(e.target.value.slice(1), 10) || 0;
+        st.transpose = transposeForKeyPc(pc, st.transpose);
+        st.scale = minor ? "ナチュラルマイナー" : SCALE_NAMES[0];
+        sel.value = st.scale;
+        syncKeyUi(st);
+        rebuildKb(st); show(st);
       });
       head.appendChild(sel);
       const trl = document.createElement("label");
-      trl.style.cssText = "font-size:13px;";
+      trl.style.cssText = "font-size:13px;display:inline-flex;gap:4px;align-items:center;";
       trl.className = "kp-sub";
-      trl.textContent = "移調 ";
+      trl.textContent = "調 ";
       trl.appendChild(tr);
+      const trVal = document.createElement("span");
+      trl.appendChild(trVal);
       head.appendChild(trl);
       const modeSel = document.createElement("select");
       [["melody", "メロディ"], ["chord", "和音"]].forEach(([v, label]) => {
@@ -1726,6 +1763,8 @@
       st.el = box;
       st.sel = sel;
       st.tr = tr;
+      st.trVal = trVal;
+      syncKeyUi(st);
       st.modeSel = modeSel;
       sel.value = st.scale;
       rebuildKb(st);
