@@ -144,10 +144,28 @@
     }
     return base + suffix;
   }
+  // 現在の形（idx=度数ビット、green=4キー目）の音名ラベル。手弾き・自動再生共通。
+  function shapeLabel(st, idx, green) {
+    const semis = semisFor(st, idx, green);
+    if (!semis.length) return "";
+    if (st.chord && noteNameStyle === "roman") return romanChordLabel(st, idx, green);
+    return semis.map(semi => displayName(semi, st)).join(" ");
+  }
+  // パッド真上の大きな音名表示を更新する。自動再生中は再生位置の形を優先。
+  function updateCurrentNote(st) {
+    const el = st.lane && st.lane.noteEl;
+    if (!el) return;
+    const label = st._playBits
+      ? shapeLabel(st, st._playBits[0] * 1 + st._playBits[1] * 2 + st._playBits[2] * 4, !!st._playBits[3])
+      : shapeLabel(st, bitsIdx(st), st.held[3]);
+    el.textContent = label || "—";
+    el.style.opacity = label ? "1" : "0.4";
+    el.style.fontSize = label.length > 14 ? "22px" : label.length > 8 ? "27px" : "34px";
+  }
   function setNoteNameStyle(style, persist) {
     noteNameStyle = NOTE_NAME_STYLES.includes(style) ? style : "cde";
     if (noteNameUi) noteNameUi.value = noteNameStyle;
-    sets.forEach(st => { if (st.el) { rebuildKb(st); show(st); } });
+    sets.forEach(st => { st._kbSig = null; if (st.el) { rebuildKb(st); show(st); } });
     if (persist) {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(currentData())); } catch (e) {}
     }
@@ -1723,10 +1741,9 @@
       ? "0b" + bin + (bitsIdx(st) === 0 && st.held[3] ? " 緑のみ = III7" : " = " + bitsIdx(st) + "度" + (st.held[3] && bitsIdx(st) ? " + 七の音" : "")) + "（和音）"
       : "0b" + bin + " = " + (idx - (st.held[3] ? len : 0)) + (st.held[3] ? " + 1オクターブ" : "");
     const noteEl = st.el.querySelector(".kp-note");
-    noteEl.textContent = (st.chord && noteNameStyle === "roman" && semis.length)
-      ? romanChordLabel(st, bitsIdx(st), st.held[3])
-      : semis.map(semi => displayName(semi, st)).join(" ");
+    noteEl.textContent = shapeLabel(st, bitsIdx(st), st.held[3]) || "—";
     noteEl.style.fontSize = semis.length > 1 ? "20px" : "26px";
+    updateCurrentNote(st);
     st.el.querySelectorAll(".kp-kb > div").forEach(d => {
       const on = semis.includes(Number(d.dataset.semis));
       d.style.background = on ? "#378ADD" : "#fff";
@@ -3061,6 +3078,7 @@
         t.st.score.nodes = [];
         t.st.score.playing = false;
         t.st._playBits = null;
+        updateCurrentNote(t.st);
         t.st.score._renderScroll = null;
         if (t.st.score.el) t.st.score.el.msg.textContent = "再生終了";
       });
@@ -3077,6 +3095,7 @@
   function stopScoreSet(st, msg) {
     st.score.playing = false;
     st._playBits = null;
+    updateCurrentNote(st);
     st.score._dispStep = st.score.cursor || 0;
     st.score._renderScroll = null;
     if (playback) {
@@ -3222,10 +3241,16 @@
       bindPad(b, st, k);
       pads.appendChild(b);
     }
+    // 現在の音名をパッドの真上に大きく出す（カード内の小さい表示だけでは見えないため）
+    const noteEl = document.createElement("div");
+    noteEl.className = "kp-current-note kp-ink";
+    noteEl.textContent = "—";
+    noteEl.style.cssText = "height:46px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:700;line-height:1;letter-spacing:.04em;border:1px solid rgba(128,128,128,.40);border-radius:10px;background:rgba(128,128,128,.14);opacity:.4;overflow:hidden;white-space:nowrap;box-sizing:border-box;";
     view.appendChild(kb);
     view.appendChild(cv);
+    view.appendChild(noteEl);
     view.appendChild(pads);
-    st.lane = { view, kb, cv, pads };
+    st.lane = { view, kb, cv, pads, noteEl };
     return view;
   }
 
@@ -3338,6 +3363,30 @@
         g.fillRect(cx - bw / 2, 0, bw, kH * 0.62);
       });
     }
+    // 白鍵・黒鍵に音名ラベル（表示スタイル追従）。白鍵は下部に横書き、黒鍵は縦書き。
+    g.textAlign = "center";
+    g.textBaseline = "alphabetic";
+    for (let i = 0; i < KB_WHITE; i++) {
+      const o = Math.floor(i / 7), pc = WHITE_PCS[i % 7];
+      const on = isOn(KB_BASE + o * 12 + pc);
+      g.font = "700 " + Math.max(10, Math.min(13, ww * 0.42)) + "px sans-serif";
+      g.fillStyle = on ? "#0b2a5b" : "#334155";
+      g.fillText(displayName(o * 12 + pc, st), i * ww + ww / 2, kH - 4, ww - 2);
+    }
+    for (let o = 0; o < 2; o++) {
+      Object.keys(BLACK_LEFT).forEach(pcStr => {
+        const pc = Number(pcStr);
+        const cx = (o * 7 + BLACK_LEFT[pc] + 1) * ww;
+        g.save();
+        g.translate(cx, kH * 0.62 - 3);
+        g.rotate(-Math.PI / 2);
+        g.font = "700 9px sans-serif";
+        g.fillStyle = isOn(KB_BASE + o * 12 + pc) ? "#ffffff" : "#cbd5e1";
+        g.textAlign = "left";
+        g.fillText(displayName(o * 12 + pc, st), 0, 3, kH * 0.62 - 4);
+        g.restore();
+      });
+    }
     if (st) {
       const weights = [1, 2, 4, scaleOf(st).length];
       weights.forEach((idx, k) => {
@@ -3414,6 +3463,7 @@
         if (st._playBitsSig !== sig) {
           st._playBitsSig = sig;
           st._playBits = bits;
+          updateCurrentNote(st);
           // パッドも再生位置に合わせて光らせる（変化時だけDOM更新）
           if (st.lane && st.lane.pads && st.lane.pads.children) {
             for (let k = 0; k < 4; k++) {
@@ -3427,6 +3477,7 @@
         if (st._playBits) {
           st._playBits = null;
           st._playBitsSig = "";
+          updateCurrentNote(st);
           if (st.lane && st.lane.pads && st.lane.pads.children)
             for (let k = 0; k < 4; k++) {
               const pad = st.lane.pads.children[k];
@@ -3496,7 +3547,7 @@
       const rects = laneRects[i];
       if (!rects) return;
       // 鍵盤は押下状態が変わったときだけ描き直す（自動再生中は静止画）
-      const kbSig = st.held.join("") + "|" + st.scale + "|" + st.transpose + "|" + (st.chord ? 1 : 0)
+      const kbSig = st.held.join("") + "|" + st.scale + "|" + st.transpose + "|" + (st.chord ? 1 : 0) + "|" + noteNameStyle
         + "|" + (st._playBits ? st._playBits.join("") : "");
       if (st._kbSig !== kbSig && rects.kb.w) {
         st._kbSig = kbSig;
@@ -4608,6 +4659,7 @@
       "body.kp-mini .kp-lane-kb { display:none !important; }",
       "body.kp-mini .kp-lane-cv { height:26dvh !important; min-height:120px !important; }",
       "body.kp-mini .kp-lpad { height:56px !important; }",
+      "body.kp-mini .kp-current-note { height:38px !important; font-size:26px !important; }",
       // カードは譜面だけ: 設定ヘッダー・音名・キー割り当て等を隠す
       "body.kp-mini .kp-card { flex:1 1 auto !important; min-height:0 !important; width:100% !important; max-width:100% !important; padding:0 !important; border:none !important; gap:0 !important; }",
       "body.kp-mini .kp-card > :not(.kp-score) { display:none !important; }",
