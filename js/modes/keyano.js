@@ -124,23 +124,29 @@
     if (noteNameStyle === "roman") return romanDegree(st, semis, degreeIdx);
     return nameOf(semis);
   }
-  // 和音のローマ数字表記: I / ii / V7 / vi7 / vii° / III7（緑のみ）等
+  // 和音のローマ数字表記: 大文字ローマ数字＋性質（I / IIm / IIIm / IV / V / VIm / VIIdim、
+  // 7thは IM7 / IIm7 / V7 / VIm7 / VIIm7♭5、緑のみ III7）
   function romanChordLabel(st, idx, green) {
     if (idx === 0) return green ? "III7" : "";
     const root = semisOf(st, idx);
     const third = semisOf(st, idx + 2) - root;
     const fifth = semisOf(st, idx + 4) - root;
     const seventh = green ? semisOf(st, idx + 6) - root : null;
-    let base = ROMAN[((idx - 1) % 7)];
+    const base = ROMAN[((idx - 1) % 7)];
     const minor = third <= 3;
-    if (minor) base = base.toLowerCase();
-    let suffix = "";
-    if (fifth <= 6 && minor) suffix = "°";
-    else if (fifth >= 8) suffix = "+";
-    if (seventh != null) {
-      if (suffix === "°") suffix = seventh <= 9 ? "°7" : "ø7";
-      else if (seventh >= 11) suffix += "M7";
-      else suffix += "7";
+    const dim = minor && fifth <= 6;
+    const aug = !minor && fifth >= 8;
+    let suffix;
+    if (seventh == null) {
+      suffix = dim ? "dim" : aug ? "aug" : minor ? "m" : "";
+    } else if (dim) {
+      suffix = seventh <= 9 ? "dim7" : "m7♭5";
+    } else if (minor) {
+      suffix = seventh >= 11 ? "mM7" : "m7";
+    } else if (aug) {
+      suffix = seventh >= 11 ? "augM7" : "aug7";
+    } else {
+      suffix = seventh >= 11 ? "M7" : "7";
     }
     return base + suffix;
   }
@@ -4448,7 +4454,7 @@
       const o = document.createElement("option"); o.value = v; o.textContent = t; nameSel.appendChild(o);
     });
     nameSel.value = noteNameStyle;
-    nameSel.title = "鍵盤と現在の音／コードの表示形式。ローマ数字は主音からの度数（和音はI・ii・V7等）";
+    nameSel.title = "鍵盤と現在の音／コードの表示形式。ローマ数字は主音からの度数（和音はI・IIm・V7等）";
     nameSel.addEventListener("change", () => setNoteNameStyle(nameSel.value, true));
     nameRow.appendChild(nameSel);
     noteNameUi = nameSel;
