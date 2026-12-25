@@ -1318,6 +1318,52 @@
       }
     };
   }
+  // We Wish You a Merry Christmas（ハ長調、BPM240で1行0.5拍、全98ステップ）。
+  // 左コード・右メロディ。III7は緑だけ。
+  const WISH_CHORD = [
+    "2___", "____", "====", "6___", "____", "____", "____", "____", "____",
+    "====", "__6_", "____", "____", "____", "____", "____", "====", "_6__",
+    "____", "____", "____", "____", "____", "====", "6_6_", "____", "____",
+    "____", "____", "____", "====", "___6", "____", "____", "____", "____",
+    "____", "====", "_66_", "____", "____", "____", "____", "____", "====",
+    "__6_", "____", "____", "____", "____", "____", "====", "6___", "____",
+    "____", "____", "____", "____", "====", "6___", "____", "____", "____",
+    "____", "____", "====", "6_6_", "____", "____", "____", "____", "____",
+    "====", "_66_", "____", "____", "____", "____", "____", "====", "6_6_",
+    "____", "____", "____", "____", "____", "====", "6___", "____", "____",
+    "____", "____", "____", "====", "6_6_", "____", "____", "____", "____",
+    "____", "====", "__6_", "____", "____", "____", "____", "____", "====",
+    "6___", "____", "____", "____", "____", "____"
+  ].join("\n");
+  const WISH_MELODY = [
+    "2_2_", "____", "====", "2__2", "____", "#__#", "_#_#", "#__#", "###_",
+    "====", "_22_", "____", "__2_", "____", "_22_", "____", "====", "_2_2",
+    "____", "_#_#", "##_#", "_#_#", "#__#", "====", "222_", "____", "2_2_",
+    "____", "2_2_", "____", "====", "22_2", "____", "##_#", "__##", "##_#",
+    "_#_#", "====", "2__2", "____", "_22_", "____", "#_#_", "#_#_", "====",
+    "_22_", "____", "_2_2", "____", "222_", "____", "====", "4__4", "____",
+    "____", "____", "2_2_", "____", "====", "2__2", "____", "2__2", "____",
+    "2__2", "____", "====", "444_", "____", "____", "____", "222_", "____",
+    "====", "2__2", "____", "222_", "____", "_22_", "____", "====", "4_4_",
+    "____", "____", "____", "_2_2", "____", "====", "22_2", "____", "_#_#",
+    "_#_#", "2__2", "____", "====", "2_22", "____", "2_2_", "____", "#_#_",
+    "#_#_", "====", "_22_", "____", "_2_2", "____", "222_", "____", "====",
+    "6__6", "____", "____", "____", "____", "____"
+  ].join("\n");
+  const WISH_NAME = "We Wish You a Merry Christmas";
+  function wishEntry() {
+    return {
+      name: WISH_NAME,
+      savedAt: 0,
+      data: {
+        numSets: 2,
+        sets: [
+          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(0), score: WISH_CHORD, bpm: 240, auto: true, chord: true },
+          { scale: SCALE_NAMES[0], transpose: 0, map: defaultMap(1), score: WISH_MELODY, bpm: 240, auto: true, chord: false }
+        ]
+      }
+    };
+  }
   function seededNames() {
     try {
       const d = JSON.parse(localStorage.getItem(SCORE_SEEDED_KEY) || "[]");
@@ -1334,7 +1380,7 @@
     let raw = null;
     try { raw = localStorage.getItem(SCORE_STORE_KEY); } catch (e) { return []; }
     if (raw === null) {
-      const seed = [twinkleEntry(), rickEntry(), summerEntry(), jingleEntry()];
+      const seed = [twinkleEntry(), rickEntry(), summerEntry(), jingleEntry(), wishEntry()];
       try { localStorage.setItem(SCORE_STORE_KEY, JSON.stringify(seed)); } catch (e) {}
       markSeeded(seed.map(e => e.name));
       return seed;
@@ -1409,8 +1455,12 @@
         list.push(jingleEntry());
         migrated = true;
       }
-      const nextSeeded = seeded.filter(n => n !== RICK_OLD_NAME && n !== RICK_NAME && n !== SUMMER_NAME && n !== JINGLE_NAME)
-        .concat(RICK_NAME, SUMMER_NAME, JINGLE_NAME);
+      if (!list.some(e => e.name === WISH_NAME) && !seeded.includes(WISH_NAME)) {
+        list.push(wishEntry());
+        migrated = true;
+      }
+      const nextSeeded = seeded.filter(n => n !== RICK_OLD_NAME && n !== RICK_NAME && n !== SUMMER_NAME && n !== JINGLE_NAME && n !== WISH_NAME)
+        .concat(RICK_NAME, SUMMER_NAME, JINGLE_NAME, WISH_NAME);
       if (JSON.stringify(nextSeeded) !== JSON.stringify(seeded)) markSeeded(nextSeeded);
       if (migrated) {
         try { localStorage.setItem(SCORE_STORE_KEY, JSON.stringify(list)); } catch (e) {}
